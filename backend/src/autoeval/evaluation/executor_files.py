@@ -52,6 +52,7 @@ class ExecutorDirectory(BaseModel):
 
 class ExecutorPreview(BaseModel):
     state: Literal["text"]
+    format: Literal["hex"] | None = None
     content: str
     start: int
     end: int
@@ -74,6 +75,7 @@ class ExecutorFileStatus(BaseModel):
         "pending",
         "removed",
         "missing_file",
+        "not_archived",
         "unverified",
         "unavailable",
         "wrong_storage",
@@ -152,7 +154,7 @@ async def attempts(run_id: uuid.UUID, request: Request):
 @router.get(
     "/{run_id}/executor-files/{job_id}",
     dependencies=[Depends(require_development)],
-    response_model=Envelope[ExecutorDirectory | ExecutorPreview | ExecutorFileStatus],
+    response_model=Envelope[ExecutorDirectory | OutputPreview | ExecutorFileStatus],
     response_model_exclude_none=True,
 )
 async def files(
@@ -239,6 +241,7 @@ async def read_isolated(session, settings, job, query):
 
 async def read_files(run_id, job_id, request, view, path, offset, *, public=False):
     settings = request.app.state.settings
+    metadata_fallback = False
     async with request.app.state.sessions() as session:
         job = await session.scalar(
             select(DatasetExecution).where(
@@ -266,19 +269,18 @@ async def read_files(run_id, job_id, request, view, path, offset, *, public=Fals
             binding = frozen["resource"]["debug_storage"]
         else:
             if view in {"archive", "archive-directory"}:
-                return envelope(
-                    await archived_files(
-                        session,
-                        settings,
-                        run_id,
-                        job,
-                        path,
-                        offset,
-                        directory=view == "archive-directory",
-                    )
-                    or {"state": "missing_file"},
-                    request,
+                archived = await archived_files(
+                    session,
+                    settings,
+                    run_id,
+                    job,
+                    path,
+                    offset,
+                    directory=view == "archive-directory",
                 )
+                if not archived or archived["state"] != "not_archived":
+                    return envelope(archived or {"state": "missing_file"}, request)
+                path, view, metadata_fallback = archived["live_path"], "preview", True
             binding = resource_for_task(frozen.get("resource", {}), job.task_id).get(
                 "debug_storage"
             )
@@ -309,11 +311,19 @@ async def read_files(run_id, job_id, request, view, path, offset, *, public=Fals
         }
         if public:
             terminal = terminal or request.state.task_terminal
-        if public and terminal:
+        if public and terminal and not metadata_fallback:
             archived = await archive()
-            if archived and archived["state"] != "missing_file":
+            if archived and archived["state"] == "not_archived":
+                path, metadata_fallback = archived["live_path"], True
+            elif archived and archived["state"] != "missing_file":
                 return envelope(archived, request)
-        query = {"job": str(job_id), "path": path, "offset": offset, "view": view}
+        query = {
+            "job": str(job_id),
+            "path": path,
+            "offset": offset,
+            "view": view,
+            "binary_preview": settings.environment in {"development", "test"} and view != "log",
+        }
         try:
             if job is not None and job.payload.get("execution_template"):
                 result = await read_isolated(session, settings, job, query)
@@ -323,14 +333,32 @@ async def read_files(run_id, job_id, request, view, path, offset, *, public=Fals
                 result = {"state": "unverified" if terminal else "pending"}
         except STORAGE_ERRORS:
             result = {"state": "unavailable"}
-        if not (public and terminal) and (
-            result["state"]
-            in {"removed", "pending", "unverified", "unavailable", "wrong_storage", "missing_file"}
-            or (
-                view == "outputs"
-                and result["state"] == "directory"
-                and not result["entries"]
-                and not offset
+        if metadata_fallback and result["state"] in {
+            "removed",
+            "missing_file",
+            "unverified",
+            "pending",
+        }:
+            result = {"state": "not_archived"}
+        elif (
+            not metadata_fallback
+            and not (public and terminal)
+            and (
+                result["state"]
+                in {
+                    "removed",
+                    "pending",
+                    "unverified",
+                    "unavailable",
+                    "wrong_storage",
+                    "missing_file",
+                }
+                or (
+                    view == "outputs"
+                    and result["state"] == "directory"
+                    and not result["entries"]
+                    and not offset
+                )
             )
         ):
             archived = await archive()

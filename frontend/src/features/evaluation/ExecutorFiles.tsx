@@ -14,6 +14,7 @@ const messages: Record<string, string> = {
   unverified: "没有可核验的作业现场", unavailable: "执行器暂时不可连接",
   wrong_storage: "当前挂载与任务记录不一致", binary: "二进制文件，仅展示元信息",
   protected: "无法安全预览此文件",
+  not_archived: "归档仅保存了文件信息，作业现场也没有可读取的正文。",
 };
 
 type FileEntry = Schema["ExecutorEntry"];
@@ -47,7 +48,7 @@ function ReadStatus({ read }: { read?: { error?: string; updated?: number } }) {
   return <p role="status">{read.error}{read.updated && " 上次更新 " + new Date(read.updated).toLocaleTimeString()}</p>;
 }
 
-function PreviewContent({ url, path, revision, interval, archived }: { url: string; path: string; revision: number; interval: number; archived: boolean }) {
+function PreviewContent({ url, path, revision, interval }: { url: string; path: string; revision: number; interval: number }) {
   const read = useJobRead<Result>(url, interval, revision);
   const result = read?.data;
   const preview = useRef<HTMLPreElement>(null);
@@ -62,7 +63,7 @@ function PreviewContent({ url, path, revision, interval, archived }: { url: stri
   return <>
     <ReadStatus read={read} />
     <pre ref={preview} onScroll={e => { const el = e.currentTarget; follow.current = el.scrollHeight - el.clientHeight - el.scrollTop < 8; }} tabIndex={0} aria-label="文件内容" className="snapshot executor-file-preview">{result.content}</pre>
-    <p className="executor-preview-range">{result.archived || archived ? "归档预览" : "现场预览"} · 字节范围 [{result.start}, {result.end})，共 <span title={`${result.size} B`}>{fileSize(result.size)}</span>{(result.start !== 0 || result.end !== result.size) && " · 已截断"}</p>
+    <p className="executor-preview-range">{result.archived ? "归档预览" : "现场预览"}{result.format === "hex" && " · 十六进制"} · 字节范围 [{result.start}, {result.end})，共 <span title={`${result.size} B`}>{fileSize(result.size)}</span>{(result.start !== 0 || result.end !== result.size) && " · 已截断"}</p>
   </>;
 }
 
@@ -183,7 +184,7 @@ function Browser({ base, debugBase, interval }: { base: string; debugBase?: stri
           <button className="executor-icon-button" title="刷新预览" aria-label="刷新预览" onClick={() => refreshPreview(v => v + 1)}><RefreshCw size={16} /></button>
           <button className="executor-icon-button" title="关闭预览" aria-label="关闭预览" onClick={closePreview}><X size={18} /></button>
         </header>
-        <PreviewContent key={selectedPath} url={previewUrl} path={selectedPath} interval={interval} archived={archived} revision={revision + previewRevision} />
+        <PreviewContent key={selectedPath} url={previewUrl} path={selectedPath} interval={interval} revision={revision + previewRevision} />
       </dialog> : null}
     </div>
   </>;

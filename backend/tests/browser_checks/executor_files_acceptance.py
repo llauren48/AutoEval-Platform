@@ -199,9 +199,11 @@ async def verify_task_page(
                 await panel.evaluate("el => el.scrollIntoView({block: 'start'})")
                 await page.screenshot(path=artifacts / "executor-outputs.png")
                 await panel.get_by_role("button", name="下一页").click()
-                await panel.get_by_text(
-                    "outputs/trial/config.json · 仅元信息", exact=True
-                ).wait_for()
+                await panel.get_by_role("button", name="output/outputs/trial/config.json", exact=True).click()
+                config_preview = panel.get_by_label("文件内容")
+                await config_preview.get_by_text('"model": "fixed"', exact=False).wait_for()
+                config = await config_preview.inner_text()
+                assert "[REDACTED]" in config and secret not in config and "test-password" not in config
                 await panel.get_by_role(
                     "button", name="output/outputs/trial/114.json", exact=True
                 ).click()

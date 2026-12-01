@@ -3,6 +3,8 @@
 import asyncio
 import codecs
 import hashlib
+import re
+from types import SimpleNamespace
 
 from botocore.exceptions import BotoCoreError, ClientError
 from sqlalchemy import select
@@ -11,7 +13,14 @@ from autoeval.catalog.datasets import read_manifest, storage
 from autoeval.evaluation.models import ExecutionShard
 from autoeval.reporting.harbor_trace import FILES
 from autoeval.reporting.models import UnifiedArtifact, UnifiedCollection
-from autoeval_runtime.debug_files import LIMIT, clean_log, permitted, text_preview
+from autoeval_runtime.debug_files import (
+    LIMIT,
+    OUTPUT_ROOTS,
+    binary_preview,
+    clean_log,
+    permitted,
+    text_preview,
+)
 
 
 def trial_files(trials):
@@ -71,13 +80,15 @@ def performance_preview(settings, ref):
         client.close()
     if size != ref["size"] or checksum.hexdigest() != ref["sha256"]:
         return {"state": "unavailable"}
-    if any(byte < 32 and byte not in b"\n\r\t" for byte in first):
-        return {"state": "binary", "size": size}
-    try:
-        text = codecs.getincrementaldecoder("utf-8")().decode(first, final=size == len(first))
-    except UnicodeError:
-        return {"state": "binary", "size": size}
-    return {**text_preview(text, 0, len(text.encode()), size), "archived": True}
+    if not any(byte < 32 and byte not in b"\n\r\t" for byte in first):
+        try:
+            text = codecs.getincrementaldecoder("utf-8")().decode(first, final=size == len(first))
+        except UnicodeError:
+            pass
+        else:
+            return {**text_preview(text, 0, len(text.encode()), size), "archived": True}
+    enabled = getattr(settings, "environment", None) in {"development", "test"}
+    return {**binary_preview(first, 0, len(first), size, enabled), "archived": True}
 
 
 async def archived_files(session, settings, run_id, job, path, offset, *, directory=False):
@@ -87,7 +98,10 @@ async def archived_files(session, settings, run_id, job, path, offset, *, direct
             UnifiedCollection.run_id == run_id, UnifiedCollection.collection_key == collection_key
         )
     )
-    keys = {f"planning-harbor:{job.id}", f"planning-native:{job.id}", f"harbor-details:{job.id}"}
+    keys = {
+        f"{kind}:{job.id}"
+        for kind in ("planning-harbor", "planning-native", "harbor-details", "job-outputs")
+    }
     bundles = await session.scalars(
         select(UnifiedArtifact).where(
             UnifiedArtifact.run_id == run_id, UnifiedArtifact.collection_key.in_(keys)
@@ -95,6 +109,7 @@ async def archived_files(session, settings, run_id, job, path, offset, *, direct
     )
     files = {}
     metadata = {}
+    previews = {}
 
     def add(entries, archived_at):
         for name, content in entries:
@@ -125,24 +140,58 @@ async def archived_files(session, settings, run_id, job, path, offset, *, direct
             bundle = await asyncio.to_thread(read_manifest, settings, row)
             if bundle["child_id"] != str(job.id) or bundle["run_id"] != str(run_id):
                 raise ValueError("Native archive belongs to another job")
-            if row.collection_key == f"harbor-details:{job.id}":
+            legacy_details = row.collection_key == f"harbor-details:{job.id}"
+            if legacy_details or row.collection_key == f"job-outputs:{job.id}":
                 for item in bundle["files"]:
                     name = item["path"]
                     parts = name.split("/")
-                    if "details" not in parts[:-1] or any(
-                        p in {"", ".", ".."} or chr(92) in p for p in parts
-                    ):
+                    if any(p in {"", ".", ".."} or chr(92) in p for p in parts):
                         continue
-                    public = isinstance(item.get("content"), str) and all(
-                        permitted(p) for p in parts
-                    )
+                    if legacy_details and "details" not in parts[:-1]:
+                        continue
+                    if not legacy_details and (parts[0] not in OUTPUT_ROOTS or len(parts) < 2):
+                        continue
+                    allowed = all(permitted(p) for p in parts)
+                    state = item.get("state")
                     metadata[name] = {
                         "size": item["size"],
                         "mtime": row.created_at.timestamp(),
-                        "metadata_only": not public,
+                        "metadata_only": not allowed or state == "protected",
                     }
-                    if public:
-                        add([(name, item["content"])], row.created_at)
+                    if path == name and allowed and not directory:
+                        if state == "protected":
+                            return {"state": "protected", "size": item["size"]}
+                        if state == "stored":
+                            sha = item["preview_sha256"]
+                            if not re.fullmatch("[0-9a-f]{64}", sha):
+                                raise ValueError("Invalid preview digest")
+                            if item.get("format") == "hex" and getattr(
+                                settings, "environment", None
+                            ) not in {"development", "test"}:
+                                return {"state": "binary", "size": item["size"]}
+                            ref = SimpleNamespace(
+                                object_key=f"job-outputs/{run_id}/{job.id}/previews/{sha}.json",
+                                sha256=sha,
+                            )
+                            preview = await asyncio.to_thread(read_manifest, settings, ref)
+                            if (
+                                preview.get("format") != item.get("format")
+                                or preview["state"] != "text"
+                            ):
+                                raise ValueError("Invalid preview format")
+                            return {**preview, "archived": True}
+                        if isinstance(item.get("content"), str):
+                            end = min(item.get("end", item["size"]), LIMIT)
+                            body = item["content"].encode()[:LIMIT].decode("utf-8", errors="ignore")
+                            return {**text_preview(body, 0, end, item["size"]), "archived": True}
+                        previews[name] = (
+                            {"state": state, "size": item["size"]}
+                            if state in {"binary", "protected"}
+                            else {
+                                "state": "not_archived",
+                                "live_path": f"output/{name}" if legacy_details else name,
+                            }
+                        )
             elif row.collection_key == f"planning-native:{job.id}":
                 add(((f["path"], f["content"]) for f in bundle["files"]), row.created_at)
             else:
@@ -165,7 +214,7 @@ async def archived_files(session, settings, run_id, job, path, offset, *, direct
         if metadata.get(path, {}).get("metadata_only"):
             return {"state": "protected", "size": metadata[path]["size"]}
         if path not in files:
-            return {"state": "missing_file"}
+            return previews.get(path, {"state": "missing_file"})
         raw = files[path][0].encode()
         content = raw[:LIMIT].decode("utf-8", errors="ignore")
         return {**text_preview(content, 0, len(content.encode()), len(raw)), "archived": True}

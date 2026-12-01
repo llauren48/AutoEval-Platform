@@ -3570,7 +3570,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Envelope_Union_ExecutorDirectory__ExecutorPreview__ExecutorFileStatus__"
+                  "$ref": "#/components/schemas/Envelope_Union_ExecutorDirectory__OutputPreview__ExecutorFileStatus__"
                 }
               }
             }
@@ -9004,7 +9004,7 @@
         ],
         "title": "Envelope[Union[ExecutorDirectory, ExecutorFileStatus]]"
       },
-      "Envelope_Union_ExecutorDirectory__ExecutorPreview__ExecutorFileStatus__": {
+      "Envelope_Union_ExecutorDirectory__OutputPreview__ExecutorFileStatus__": {
         "properties": {
           "data": {
             "anyOf": [
@@ -9012,7 +9012,7 @@
                 "$ref": "#/components/schemas/ExecutorDirectory"
               },
               {
-                "$ref": "#/components/schemas/ExecutorPreview"
+                "$ref": "#/components/schemas/OutputPreview"
               },
               {
                 "$ref": "#/components/schemas/ExecutorFileStatus"
@@ -9030,7 +9030,7 @@
           "data",
           "request_id"
         ],
-        "title": "Envelope[Union[ExecutorDirectory, ExecutorPreview, ExecutorFileStatus]]"
+        "title": "Envelope[Union[ExecutorDirectory, OutputPreview, ExecutorFileStatus]]"
       },
       "Envelope_Union_JobLogPreview__ExecutorFileStatus__": {
         "properties": {
@@ -9361,6 +9361,7 @@
               "pending",
               "removed",
               "missing_file",
+              "not_archived",
               "unverified",
               "unavailable",
               "wrong_storage",
@@ -9385,40 +9386,6 @@
           "state"
         ],
         "title": "ExecutorFileStatus"
-      },
-      "ExecutorPreview": {
-        "properties": {
-          "state": {
-            "type": "string",
-            "const": "text",
-            "title": "State"
-          },
-          "content": {
-            "type": "string",
-            "title": "Content"
-          },
-          "start": {
-            "type": "integer",
-            "title": "Start"
-          },
-          "end": {
-            "type": "integer",
-            "title": "End"
-          },
-          "size": {
-            "type": "integer",
-            "title": "Size"
-          }
-        },
-        "type": "object",
-        "required": [
-          "state",
-          "content",
-          "start",
-          "end",
-          "size"
-        ],
-        "title": "ExecutorPreview"
       },
       "ExplorationSubmitted": {
         "properties": {
@@ -9825,6 +9792,18 @@
             "type": "string",
             "const": "text",
             "title": "State"
+          },
+          "format": {
+            "anyOf": [
+              {
+                "type": "string",
+                "const": "hex"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Format"
           },
           "content": {
             "type": "string",
@@ -10281,6 +10260,18 @@
             "type": "string",
             "const": "text",
             "title": "State"
+          },
+          "format": {
+            "anyOf": [
+              {
+                "type": "string",
+                "const": "hex"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Format"
           },
           "content": {
             "type": "string",

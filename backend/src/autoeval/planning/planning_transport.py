@@ -395,6 +395,9 @@ print(json.dumps({'content': raw.decode('utf-8', errors='replace'), 'truncated':
 
 
 class PlanningDocker(ArtifactExecutor):
+    async def job_root(self, submission_key):
+        return ARTIFACT_ROOT if self.debug_storage else "/work/autoeval-jobs"
+
     def __init__(self, executable, container_id, image_id):
         super().__init__(executable, container_id, image_id)
         self.remote_dir = (

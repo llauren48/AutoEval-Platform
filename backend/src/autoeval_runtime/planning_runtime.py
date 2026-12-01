@@ -523,27 +523,34 @@ def collect_terminal_harbor_trials(output, credential):
     return [case["harbor_artifact"] for case in candidates]
 
 
-def harbor_details(output, credential):
-    """Index the native details tree separately from scoring and trajectory evidence."""
+def job_outputs(folder, credential):
+    """Capture bounded previews of the tool's two output trees before cleanup."""
+    import codecs
     import stat
 
     if __package__:
-        from .debug_files import LIMIT, permitted, text_preview
+        from .debug_files import AUTH, LIMIT, OUTPUT_ROOTS, permitted, text_preview
     else:
-        from debug_files import LIMIT, permitted, text_preview
+        from debug_files import AUTH, LIMIT, OUTPUT_ROOTS, permitted, text_preview
 
-    if not output.is_dir() or output.is_symlink():
-        return []
     entries = []
     budget = 1024 * 1024
-    for directory, dirs, names, parent in os.fwalk(output, follow_symlinks=False):
+    secret = credential.encode() if credential else b""
+    if not hasattr(os, "fwalk"):
+        return entries
+
+    def walk():
+        for root in OUTPUT_ROOTS:
+            output = folder / root
+            if output.is_dir() and not output.is_symlink():
+                yield from os.fwalk(output, follow_symlinks=False)
+
+    for directory, dirs, names, parent in walk():
         dirs.sort()
-        relative = Path(directory).relative_to(output)
-        if "details" not in relative.parts:
-            continue
+        relative = Path(directory).relative_to(folder)
         for name in sorted(names):
             path = (relative / name).as_posix()
-            if credential and credential in path:
+            if (credential and credential in path) or AUTH.search(path):
                 continue
             if any(ord(c) < 32 or c == chr(92) for c in path):
                 continue
@@ -551,31 +558,48 @@ def harbor_details(output, credential):
                 info = os.stat(name, dir_fd=parent, follow_symlinks=False)
                 entry = {"path": path, "size": info.st_size}
                 entries.append(entry)
-                if not (
-                    stat.S_ISREG(info.st_mode)
-                    and info.st_nlink == 1
-                    and info.st_size <= min(budget, LIMIT)
-                    and all(permitted(part) for part in (relative / name).parts)
-                ):
+                if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1
+                        or not all(permitted(part) for part in (relative / name).parts)):
+                    entry["state"] = "protected"
+                    continue
+                if budget <= 2:
+                    entry["state"] = "separate"
                     continue
                 fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=parent)
                 with os.fdopen(fd, "rb") as stream:
                     opened = os.fstat(fd)
                     if not os.path.samestat(info, opened) or opened.st_nlink != 1:
                         continue
-                    raw = stream.read(LIMIT + 1)
-                if len(raw) != info.st_size or b"\0" in raw:
+                    limit = min(LIMIT, opened.st_size)
+                    raw = stream.read(limit + len(secret))
+                if len(raw) < limit:
                     continue
-                text = raw.decode("utf8")
-                if credential:
-                    text = text.replace(credential, "[REDACTED]")
-                preview = text_preview(text, 0, len(raw), len(raw))
+                visible = raw[:limit]
+                if secret:
+                    split = raw.find(secret, max(0, limit - len(secret) + 1))
+                    if 0 <= split < limit:
+                        visible = raw[:split] + b"[REDACTED]"
+                    visible = visible.replace(secret, b"[REDACTED]")
+                if any(ch < 32 and ch not in b"\t\r\n" for ch in visible):
+                    entry["state"] = "binary"
+                    continue
+                decoder = codecs.getincrementaldecoder("utf8")()
+                text = decoder.decode(visible, final=limit == opened.st_size)
+                end = limit - len(decoder.getstate()[0])
+                preview = text_preview(text, 0, end, opened.st_size)
                 if preview["state"] == "text":
                     cost = len(json.dumps(preview["content"]).encode())
                     if cost <= budget:
                         entry["content"] = preview["content"]
+                        entry["end"] = end
                         budget -= cost
-            except (OSError, UnicodeError):
+                    else:
+                        entry["state"] = "separate"
+                else:
+                    entry["state"] = preview["state"]
+            except UnicodeError:
+                entry["state"] = "binary"
+            except OSError:
                 continue
     return entries
 
@@ -1176,11 +1200,7 @@ def execute(folder, spec):
             result_diagnostic = None
         return {
             "unified_result": result,
-            **(
-                {"harbor_details": harbor_details(output, key)}
-                if config.get("subcommand") == "harbor_agent"
-                else {}
-            ),
+            "job_outputs": job_outputs(folder, key),
             "native_files": native_files,
             "case_contract": contract,
             "tool_exit_code": completed.returncode,
@@ -1188,12 +1208,10 @@ def execute(folder, spec):
         }
     except Exception:
         # A tool can leave completed trials without producing a valid unified result.
-        if spec.get("compilation", {}).get("config", {}).get("subcommand") == "harbor_agent":
-            details = harbor_details(folder / "output", key)
-            if details:
-                with tempfile.NamedTemporaryFile(mode="w", dir=folder, delete=False) as stream:
-                    json.dump({"harbor_details": details}, stream)
-                Path(stream.name).replace(folder / "result.json")
+        if outputs := job_outputs(folder, key):
+            with tempfile.NamedTemporaryFile(mode="w", dir=folder, delete=False) as stream:
+                json.dump({"job_outputs": outputs}, stream)
+            Path(stream.name).replace(folder / "result.json")
         raise
     finally:
         secret_path.unlink(missing_ok=True)

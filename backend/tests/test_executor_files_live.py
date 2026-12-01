@@ -2,6 +2,7 @@
 
 import asyncio
 import hashlib
+import json
 import os
 import subprocess
 import time
@@ -37,7 +38,7 @@ alternate.mkdir()
 nested = output / "outputs" / "trial"
 nested.mkdir(parents=True)
 (nested / ".status").write_text("complete")
-(nested / "config.json").write_text("{}")
+(nested / "config.json").write_text(json.dumps({"model": "fixed", "env": {"OPENAI_API_KEY": params["api_key"]}, "password": ["test-password"]}))
 for index in range(115):
     (nested / f"{index:03}.json").write_text("{}")
 (output / "case.txt").write_text("fixed prediction")
@@ -217,8 +218,12 @@ pathlib.Path('/tmp/fixture-scorer').write_bytes(b'fixture')
             entries = {e["name"]: e for e in page["entries"] + rest["entries"]}
             prefix = "output/outputs/trial/"
             assert all(prefix + f"{i:03}.json" in entries for i in range(115))
-            assert entries[prefix + ".status"]["metadata_only"]
-            assert entries[prefix + "config.json"]["metadata_only"]
+            assert not entries[prefix + ".status"]["metadata_only"]
+            assert not entries[prefix + "config.json"]["metadata_only"]
+            config = read(adapter, binding, job_id, prefix + "config.json")["content"]
+            assert json.loads(config) == {
+                "model": "fixed", "env": {"OPENAI_API_KEY": "[REDACTED]"}, "password": "[REDACTED]"
+            }
             assert entries["output/external"]["metadata_only"]
             assert "output/binary.bin" in entries
             assert "outputs/summary.native" in entries
@@ -235,6 +240,10 @@ pathlib.Path('/tmp/fixture-scorer').write_bytes(b'fixture')
             log = read(adapter, binding, job_id, "tool.log")
             assert log["start"] > 0 and key not in log["content"] and "[REDACTED]" in log["content"]
             assert read(adapter, binding, job_id, "output/binary.bin")["state"] == "binary"
+            hex_view = browse_store(adapter, binding, {
+                "job": job_id, "view": "preview", "path": "output/binary.bin", "binary_preview": True
+            })
+            assert hex_view["format"] == "hex" and bytes.fromhex(hex_view["content"]) == bytes(range(256))
             for path in ("output/external", "output/../spec.json", "credential.json"):
                 assert "content" not in read(adapter, binding, job_id, path)
             assert not any(

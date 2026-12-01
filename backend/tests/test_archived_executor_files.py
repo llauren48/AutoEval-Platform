@@ -90,7 +90,8 @@ async def test_harbor_details_include_protected_metadata_and_nested_text(monkeyp
         "run_id": str(run),
         "child_id": str(job.id),
         "files": [
-            {"path": "details/config.js", "size": 9, "content": "sensitive"},
+            {"path": "details/config.js", "size": 9, "content": "workers=2"},
+            {"path": "details/config.json", "size": 23},
             {"path": "details/trial/log.txt", "size": 2, "content": "ok"},
         ],
     }
@@ -100,22 +101,27 @@ async def test_harbor_details_include_protected_metadata_and_nested_text(monkeyp
     listing = await archived_files(session, None, run, job, "", 0)
     assert [item["name"] for item in listing["entries"]] == [
         "details/config.js",
+        "details/config.json",
         "details/trial/log.txt",
     ]
-    assert listing["entries"][0]["metadata_only"]
+    assert not any(entry["metadata_only"] for entry in listing["entries"])
     assert (await archived_files(session, None, run, job, "details/config.js", 0))[
-        "state"
-    ] == "protected"
+        "content"
+    ] == "workers=2"
+    assert await archived_files(session, None, run, job, "details/config.json", 0) == {
+        "state": "not_archived",
+        "live_path": "output/details/config.json",
+    }
     assert (await archived_files(session, None, run, job, "details/trial/log.txt", 0))[
         "content"
     ] == "ok"
 
 
 @pytest.mark.skipif(not hasattr(os, "fwalk"), reason="POSIX executor filesystem")
-def test_collect_harbor_details(tmp_path):
-    from autoeval_runtime.planning_runtime import harbor_details
+def test_collect_job_outputs(tmp_path):
+    from autoeval_runtime.planning_runtime import job_outputs
 
-    details = tmp_path / "nested" / "details"
+    details = tmp_path / "output" / "nested" / "details"
     trial = details / "trial"
     trial.mkdir(parents=True)
     (details / "config.js").write_text("private-test")
@@ -123,14 +129,19 @@ def test_collect_harbor_details(tmp_path):
     (trial / "binary").write_bytes(bytes([0]))
     (trial / "link").symlink_to(details / "config.js")
     (tmp_path / "outside.txt").write_text("outside")
-    rows = {r["path"]: r for r in harbor_details(tmp_path, "private-test")}
-    assert set(rows) == {
-        "nested/details/config.js",
-        "nested/details/trial/agent.txt",
-        "nested/details/trial/binary",
-        "nested/details/trial/link",
-    }
-    assert [r["content"] for r in rows.values() if "content" in r] == ["[REDACTED]"]
+    (tmp_path / "outputs").mkdir()
+    (tmp_path / "outputs" / "config.json").write_text('{"workers": 2, "password": "hidden"}')
+    (tmp_path / "outputs" / "large.txt").write_bytes(b"x" * 65533 + b"private-test")
+    (trial / ".env").write_text("very-sensitive")
+    rows = {r["path"]: r for r in job_outputs(tmp_path, "private-test")}
+    assert "outside.txt" not in rows
+    assert rows["output/nested/details/config.js"]["content"] == "[REDACTED]"
+    assert rows["output/nested/details/trial/binary"]["state"] == "binary"
+    assert rows["output/nested/details/trial/link"]["state"] == "protected"
+    assert rows["output/nested/details/trial/.env"]["state"] == "protected"
+    assert rows["outputs/config.json"]["content"] == '{"workers": 2, "password": "[REDACTED]"}'
+    assert rows["outputs/large.txt"]["content"].endswith("[REDACTED]")
+    assert rows["outputs/large.txt"]["end"] == 65536
 
 
 async def test_archived_log_verifies_job_checksum_and_strips_terminal_codes(monkeypatch):
@@ -156,6 +167,57 @@ async def test_archived_log_verifies_job_checksum_and_strips_terminal_codes(monk
     assert result["content"].endswith("结束") and chr(27) not in result["content"]
     bundle["child_id"] = str(uuid4())
     assert (await archived_job_log(session, None, run, job))["state"] == "unavailable"
+
+
+async def test_separate_output_previews_are_job_scoped_and_binary_is_development_only(monkeypatch):
+    import hashlib
+    import json
+    from unittest.mock import Mock
+
+    from autoeval.planning.planning_observations import archive_output_previews
+
+    run = uuid4()
+    job = DatasetExecution(id=uuid4(), task_id="sample", payload={})
+    settings = SimpleNamespace(environment="development")
+    adapter = SimpleNamespace(debug_storage={"store": "fixture"})
+    items = [
+        {"path": "outputs/config.json", "size": 2, "state": "separate"},
+        {"path": "output/data.bin", "size": 1, "state": "binary"},
+    ]
+    source = Mock(
+        side_effect=[
+            {"state": "text", "content": "{}", "start": 0, "end": 2, "size": 2},
+            {"state": "text", "content": "ff", "format": "hex", "start": 0, "end": 1, "size": 1},
+        ]
+    )
+    monkeypatch.setattr("autoeval.planning.debug_storage.browse_store", source)
+    stored = {}
+    monkeypatch.setattr(
+        "autoeval.planning.planning_observations.write_manifest",
+        lambda _, key, raw: stored.update({key: raw}),
+    )
+    saved = await archive_output_previews(settings, adapter, run, job.id, items, ())
+    assert len(stored) == 2
+    row = SimpleNamespace(collection_key=f"job-outputs:{job.id}", created_at=datetime.now(UTC))
+    session = AsyncMock()
+    session.scalar.return_value = None
+    session.scalars.return_value = [row]
+
+    def read(_, ref):
+        if ref is row:
+            return {"run_id": str(run), "child_id": str(job.id), "files": saved}
+        assert ref.object_key.startswith(f"job-outputs/{run}/{job.id}/previews/")
+        raw = stored[ref.object_key]
+        assert hashlib.sha256(raw).hexdigest() == ref.sha256
+        return json.loads(raw)
+
+    monkeypatch.setattr("autoeval.evaluation.archived_executor_files.read_manifest", read)
+    for item, content in zip(items, ["{}", "ff"], strict=True):
+        result = await archived_files(session, settings, run, job, item["path"], 0)
+        assert result["archived"] and result["content"] == content
+    settings.environment = "production"
+    result = await archived_files(session, settings, run, job, "output/data.bin", 0)
+    assert result == {"state": "binary", "size": 1}
 
 
 async def test_performance_preview_reads_only_selected_verified_job(monkeypatch):

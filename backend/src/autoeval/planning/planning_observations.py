@@ -1,6 +1,7 @@
 """Bind native observations and evidence to the frozen dataset execution."""
 
 import asyncio
+import hashlib
 import re
 
 from sqlalchemy import select
@@ -9,6 +10,7 @@ from autoeval.catalog.datasets import canonical_manifest, read_manifest, write_m
 from autoeval.catalog.standard_inputs import digest
 from autoeval.evaluation.task_monitor import MonitorBinding, save_observation
 from autoeval.reporting.models import UnifiedArtifact
+from autoeval_runtime.debug_files import OUTPUT_ROOTS, permitted
 from autoeval_runtime.native_predictions import selected
 
 
@@ -155,7 +157,70 @@ def terminal_prediction_failures(task, result):
     }
 
 
-async def archive_native(sessions, settings, run_id, child, result, secret):
+async def archive_output_previews(settings, adapter, run_id, child_id, entries, secrets):
+    """Store overflow previews individually so the executor result stays bounded."""
+    from autoeval.planning.debug_storage import browse_store, read_store
+
+    binary = settings.environment in {"development", "test"}
+    root = None
+    saved = []
+    for item in entries:
+        if any(secret and secret in item["path"] for secret in secrets):
+            continue
+        entry = dict(item)
+        if "content" in entry:
+            for secret in secrets:
+                if secret:
+                    entry["content"] = entry["content"].replace(secret, "[REDACTED]")
+        saved.append(entry)
+        if entry.get("state") != "separate" and not (binary and entry.get("state") == "binary"):
+            continue
+        parts = entry["path"].split("/")
+        if len(parts) < 2 or parts[0] not in OUTPUT_ROOTS or not all(permitted(p) for p in parts):
+            entry["state"] = "protected"
+            continue
+        query = {
+            "job": str(child_id), "path": entry["path"], "view": "preview", "binary_preview": binary
+        }
+        binding = getattr(adapter, "debug_storage", None)
+        if binding:
+            preview = await asyncio.to_thread(browse_store, adapter, binding, query)
+        else:
+            if root is None:
+                root = await adapter.job_root(str(child_id))
+            preview = await asyncio.to_thread(read_store, adapter, query, owned_root=root)
+        if preview["state"] in {"unavailable", "unverified", "wrong_storage"}:
+            raise ValueError("Output preview source could not be verified")
+        if preview["state"] != "text":
+            entry["state"] = "protected" if preview["state"] == "forbidden" else preview["state"]
+            continue
+        if preview.get("format") == "hex":
+            decoded = bytes.fromhex(preview["content"])
+            if any(secret and secret.encode() in decoded for secret in secrets):
+                entry["state"] = "protected"
+                continue
+        else:
+            for secret in secrets:
+                if secret:
+                    preview["content"] = preview["content"].replace(secret, "[REDACTED]")
+        raw = canonical_manifest(preview)
+        sha = hashlib.sha256(raw).hexdigest()
+        key = f"job-outputs/{run_id}/{child_id}/previews/{sha}.json"
+        await asyncio.to_thread(write_manifest, settings, key, raw)
+        entry.update(state="stored", preview_sha256=sha, format=preview.get("format"))
+    return saved
+
+
+async def archive_native(
+    sessions, settings, run_id, child, result, secret, *, adapter=None, model_secret=None
+):
+    if outputs := result.get("job_outputs"):
+        outputs = await archive_output_previews(
+            settings, adapter, run_id, child.id, outputs, (secret, model_secret)
+        )
+        await archive_native_bundle(
+            sessions, settings, run_id, child.id, "job-outputs", {"files": outputs}, secret
+        )
     if details := result.get("harbor_details"):
         if child.payload["compilation"]["config"]["subcommand"] != "harbor_agent":
             raise ValueError("Unexpected Harbor details")
@@ -198,6 +263,7 @@ async def archive_native_bundle(sessions, settings, run_id, child_id, kind, payl
         raise ValueError("Credential found in native evidence")
     sha = digest(bundle)
     prefix = {
+        "job-outputs": "job-outputs",
         "harbor-details": "harbor-details",
         "planning-native": "native-predictions",
         "planning-harbor": "native-harbor-trials",

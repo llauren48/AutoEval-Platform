@@ -16,21 +16,16 @@ from pathlib import Path
 ROOT = "/var/lib/autoeval/artifacts"
 MARKER = ".autoeval-storage-id"
 OUTPUT_ROOTS = ("output", "outputs")
-PUBLIC = {
-    *OUTPUT_ROOTS,
-    "sample-dispatch",
-    "tool.log",
-    "output.log",
-    "result.json",
-    "progress.json",
-}
 LIMIT = 64 * 1024
 PROTECTED = re.compile(
-    r"credential|private[-_]?(?:config|key)|secret|password|\.pem$|\.key$|^config(?:\.|$)",
+    r"credential|private[-_]?(?:config|key)|secret|password|\.(?:pem|key|p12|pfx|jks)$"
+    r"|^\.(?:env(?:\.|$)|git$|ssh$|aws$|docker$|kube$|npmrc$|netrc$|pypirc$|redaction\.json$)"
+    r"|^id_(?:rsa|dsa|ecdsa|ed25519)$",
     re.IGNORECASE,
 )
 AUTH = re.compile(
-    r"""(?i)(["']?(?:api[-_]?key|access[-_]?token|password|authorization|secret|token)["']?\s*[:=]\s*)(?:(?:Bearer|Basic)\s+)?(?:"[^"\n]*"|'[^'\n]*'|[^,\s}]+)"""
+    r"""(?i)(["']?(?:api[-_]?key|access[-_]?token|password|authorization|secret|token)["']?[ \t]*[:=][ \t]*)(?:(?:Bearer|Basic)\s+)?"""
+    r"""(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^,'"\s&}\]]+)"""
 )
 
 
@@ -57,7 +52,7 @@ def storage_id(root, initialize):
 def permitted(name):
     return (
         name
-        and not name.startswith(".")
+        and name not in {".", ".."}
         and not PROTECTED.search(name)
         and not any(ord(c) < 32 or c in "/\\" for c in name)
     )
@@ -73,9 +68,90 @@ def clean_log(content):
 def text_preview(content, start, end, size):
     if "PRIVATE KEY-----" in content:
         return {"state": "protected"}
-    content = AUTH.sub(r"\1[REDACTED]", content)
+    content = redact_fields(content)
     content = re.sub(r"(?i)\b(Bearer|Basic)\s+[-A-Za-z0-9._~+/=]+", r"\1 [REDACTED]", content)
     return {"state": "text", "content": content, "start": start, "end": end, "size": size}
+
+
+def binary_preview(visible, start, end, size, enabled):
+    if not enabled:
+        return {"state": "binary", "size": size}
+    # Mask the byte-preserving representation before formatting a development preview.
+    safe = text_preview(visible.decode("latin1"), start, end, size)
+    if safe["state"] != "text":
+        return safe
+    safe_bytes = safe["content"].encode("latin1")
+    safe["content"] = "\n".join(
+        safe_bytes[i : i + 16].hex(" ") for i in range(0, len(safe_bytes), 16)
+    )
+    safe["format"] = "hex"
+    return safe
+
+
+SENSITIVE_FIELD = re.compile(
+    r"api[_-]?keys?$|(?:access|refresh|auth|bearer|session|id)[_-]?tokens?$"
+    r"|(?:^|[_.-])token$|password|passwd|secret|credential|authorization|private[_-]?key",
+    re.IGNORECASE,
+)
+JSON_STRING = re.compile(r'"(?:[^"\\]|\\.)*"')
+BLOCK_FIELD = re.compile(
+    r"(?m)^([ \t]*)([\w.-]+)[ \t]*:[ \t]*(?:[>|][\d+-]*)?[ \t]*(?:#[^\n]*)?\r?$"
+)
+
+
+def redact_fields(content):
+    """Keep JSON syntax and mask compound, escaped or truncated credential values."""
+    decoder = json.JSONDecoder()
+    pieces = []
+    cursor = 0
+    for token in JSON_STRING.finditer(content):
+        if token.start() < cursor:
+            continue
+        pos = token.end()
+        while pos < len(content) and content[pos].isspace():
+            pos += 1
+        if pos == len(content) or content[pos] != ":":
+            continue
+        try:
+            key = json.loads(token.group())
+        except ValueError:
+            continue
+        if not SENSITIVE_FIELD.search(key):
+            continue
+        pos += 1
+        while pos < len(content) and content[pos].isspace():
+            pos += 1
+        try:
+            _, value_end = decoder.raw_decode(content, pos)
+        except (ValueError, RecursionError):
+            value_end = len(content)
+        pieces.extend((content[cursor:pos], '"[REDACTED]"'))
+        cursor = value_end
+    pieces.append(content[cursor:])
+    value = "".join(pieces)
+    # YAML block scalars and nested mappings can put a credential on later lines.
+    cursor = 0
+    pieces = []
+    for field in BLOCK_FIELD.finditer(value):
+        if field.start() < cursor or not SENSITIVE_FIELD.search(field[2]):
+            continue
+        stop = field.end()
+        while stop < len(value) and value[stop] == "\n":
+            line_end = value.find("\n", stop + 1)
+            if line_end < 0:
+                line_end = len(value)
+            line = value[stop + 1 : line_end]
+            if line.strip() and len(line) - len(line.lstrip()) <= len(field[1]):
+                break
+            stop = line_end
+        pieces.extend((value[cursor : field.start()], field[1] + field[2] + ': "[REDACTED]"'))
+        cursor = stop
+    pieces.append(value[cursor:])
+    # Also cover unquoted assignments in logs and tool configuration formats.
+    return AUTH.sub(
+        lambda match: match[0] if match[0].endswith('"[REDACTED]"') else match[1] + "[REDACTED]",
+        "".join(pieces),
+    )
 
 
 def masked_slice(raw, start, end, fingerprint):
@@ -172,7 +248,7 @@ def browse_job(root, request):
     if Path(root).resolve() != Path(root):
         return {"state": "wrong_storage"}
     parts = request["path"].split("/") if request["path"] else []
-    if (parts and parts[0] not in PUBLIC) or any(not permitted(p) for p in parts):
+    if any(not permitted(p) for p in parts):
         return {"state": "forbidden"}
     key = str(uuid.UUID(request["job"]))
     with ExitStack() as stack:
@@ -216,7 +292,7 @@ def browse_job(root, request):
             entries = []
             with os.scandir(fd) as items:
                 for item in items:
-                    if not permitted(item.name) or (not parts and item.name not in PUBLIC):
+                    if not permitted(item.name):
                         continue
                     try:
                         meta = item.stat(follow_symlinks=False)
@@ -266,7 +342,7 @@ def browse_job(root, request):
             # relative to the original file.
             visible = clean_log(visible.decode("latin1")).encode("latin1")
         if any(byte < 32 and byte not in b"\t\r\n" for byte in visible):
-            return {"state": "binary", "size": info.st_size}
+            return binary_preview(visible, start, end, info.st_size, request.get("binary_preview"))
         # An arbitrarily named native output can be plain text. Decode only the
         # preview, allowing an incomplete UTF-8 character at a truncated boundary.
         if start:
@@ -280,7 +356,7 @@ def browse_job(root, request):
             content = decoder.decode(visible, final=not tail and end == info.st_size)
             end -= len(decoder.getstate()[0])
         except UnicodeError:
-            return {"state": "binary", "size": info.st_size}
+            return binary_preview(visible, start, end, info.st_size, request.get("binary_preview"))
         result = text_preview(content, start, end, info.st_size)
         if request.get("view") == "log":
             result["source"] = parts[-1]

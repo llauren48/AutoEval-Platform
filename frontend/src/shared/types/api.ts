@@ -2851,10 +2851,10 @@ export interface components {
             /** Request Id */
             request_id: string;
         };
-        /** Envelope[Union[ExecutorDirectory, ExecutorPreview, ExecutorFileStatus]] */
-        Envelope_Union_ExecutorDirectory__ExecutorPreview__ExecutorFileStatus__: {
+        /** Envelope[Union[ExecutorDirectory, OutputPreview, ExecutorFileStatus]] */
+        Envelope_Union_ExecutorDirectory__OutputPreview__ExecutorFileStatus__: {
             /** Data */
-            data: components["schemas"]["ExecutorDirectory"] | components["schemas"]["ExecutorPreview"] | components["schemas"]["ExecutorFileStatus"];
+            data: components["schemas"]["ExecutorDirectory"] | components["schemas"]["OutputPreview"] | components["schemas"]["ExecutorFileStatus"];
             /** Request Id */
             request_id: string;
         };
@@ -2979,25 +2979,9 @@ export interface components {
              * State
              * @enum {string}
              */
-            state: "binary" | "pending" | "removed" | "missing_file" | "unverified" | "unavailable" | "wrong_storage" | "protected";
+            state: "binary" | "pending" | "removed" | "missing_file" | "not_archived" | "unverified" | "unavailable" | "wrong_storage" | "protected";
             /** Size */
             size?: number | null;
-        };
-        /** ExecutorPreview */
-        ExecutorPreview: {
-            /**
-             * State
-             * @constant
-             */
-            state: "text";
-            /** Content */
-            content: string;
-            /** Start */
-            start: number;
-            /** End */
-            end: number;
-            /** Size */
-            size: number;
         };
         /** ExplorationSubmitted */
         ExplorationSubmitted: {
@@ -3153,6 +3137,8 @@ export interface components {
              * @constant
              */
             state: "text";
+            /** Format */
+            format?: "hex" | null;
             /** Content */
             content: string;
             /** Start */
@@ -3323,6 +3309,8 @@ export interface components {
              * @constant
              */
             state: "text";
+            /** Format */
+            format?: "hex" | null;
             /** Content */
             content: string;
             /** Start */
@@ -6431,7 +6419,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Envelope_Union_ExecutorDirectory__ExecutorPreview__ExecutorFileStatus__"];
+                    "application/json": components["schemas"]["Envelope_Union_ExecutorDirectory__OutputPreview__ExecutorFileStatus__"];
                 };
             };
             /** @description Validation Error */

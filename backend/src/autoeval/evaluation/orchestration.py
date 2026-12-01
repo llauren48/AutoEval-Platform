@@ -629,10 +629,13 @@ async def archive_terminal_child(
         )
     if state == "succeeded" and collected.get("unified_result") is None:
         raise ValueError("Successful job has no unified result")
-    if any(collected.get(key) for key in ("native_files", "harbor_native_trials", "harbor_details")):
+    if any(collected.get(key) for key in ("native_files", "harbor_native_trials", "harbor_details", "job_outputs")):
         from autoeval.planning.planning_observations import archive_native
 
-        await archive_native(sessions, settings, run_id, child, collected, child_secret)
+        await keep_heartbeat(heartbeat, archive_native(
+            sessions, settings, run_id, child, collected, child_secret, adapter=adapter,
+            model_secret=secret,
+        ))
     if collected.get("unified_result") is None and collected.get("harbor_native_trials"):
         from autoeval.reporting.result_identity import recover_cancelled_harbor_cases
 
