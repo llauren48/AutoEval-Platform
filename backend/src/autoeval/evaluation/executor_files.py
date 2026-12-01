@@ -53,6 +53,7 @@ class ExecutorDirectory(BaseModel):
 class ExecutorPreview(BaseModel):
     state: Literal["text"]
     format: Literal["hex"] | None = None
+    archived: bool | None = None
     content: str
     start: int
     end: int
@@ -154,7 +155,7 @@ async def attempts(run_id: uuid.UUID, request: Request):
 @router.get(
     "/{run_id}/executor-files/{job_id}",
     dependencies=[Depends(require_development)],
-    response_model=Envelope[ExecutorDirectory | OutputPreview | ExecutorFileStatus],
+    response_model=Envelope[ExecutorDirectory | ExecutorPreview | ExecutorFileStatus],
     response_model_exclude_none=True,
 )
 async def files(

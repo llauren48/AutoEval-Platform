@@ -3570,7 +3570,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Envelope_Union_ExecutorDirectory__OutputPreview__ExecutorFileStatus__"
+                  "$ref": "#/components/schemas/Envelope_Union_ExecutorDirectory__ExecutorPreview__ExecutorFileStatus__"
                 }
               }
             }
@@ -9004,7 +9004,7 @@
         ],
         "title": "Envelope[Union[ExecutorDirectory, ExecutorFileStatus]]"
       },
-      "Envelope_Union_ExecutorDirectory__OutputPreview__ExecutorFileStatus__": {
+      "Envelope_Union_ExecutorDirectory__ExecutorPreview__ExecutorFileStatus__": {
         "properties": {
           "data": {
             "anyOf": [
@@ -9012,7 +9012,7 @@
                 "$ref": "#/components/schemas/ExecutorDirectory"
               },
               {
-                "$ref": "#/components/schemas/OutputPreview"
+                "$ref": "#/components/schemas/ExecutorPreview"
               },
               {
                 "$ref": "#/components/schemas/ExecutorFileStatus"
@@ -9030,7 +9030,7 @@
           "data",
           "request_id"
         ],
-        "title": "Envelope[Union[ExecutorDirectory, OutputPreview, ExecutorFileStatus]]"
+        "title": "Envelope[Union[ExecutorDirectory, ExecutorPreview, ExecutorFileStatus]]"
       },
       "Envelope_Union_JobLogPreview__ExecutorFileStatus__": {
         "properties": {
@@ -9386,6 +9386,63 @@
           "state"
         ],
         "title": "ExecutorFileStatus"
+      },
+      "ExecutorPreview": {
+        "properties": {
+          "state": {
+            "type": "string",
+            "const": "text",
+            "title": "State"
+          },
+          "format": {
+            "anyOf": [
+              {
+                "type": "string",
+                "const": "hex"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Format"
+          },
+          "archived": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Archived"
+          },
+          "content": {
+            "type": "string",
+            "title": "Content"
+          },
+          "start": {
+            "type": "integer",
+            "title": "Start"
+          },
+          "end": {
+            "type": "integer",
+            "title": "End"
+          },
+          "size": {
+            "type": "integer",
+            "title": "Size"
+          }
+        },
+        "type": "object",
+        "required": [
+          "state",
+          "content",
+          "start",
+          "end",
+          "size"
+        ],
+        "title": "ExecutorPreview"
       },
       "ExplorationSubmitted": {
         "properties": {
@@ -9804,6 +9861,17 @@
               }
             ],
             "title": "Format"
+          },
+          "archived": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Archived"
           },
           "content": {
             "type": "string",
@@ -10273,6 +10341,11 @@
             ],
             "title": "Format"
           },
+          "archived": {
+            "type": "boolean",
+            "title": "Archived",
+            "default": false
+          },
           "content": {
             "type": "string",
             "title": "Content"
@@ -10288,11 +10361,6 @@
           "size": {
             "type": "integer",
             "title": "Size"
-          },
-          "archived": {
-            "type": "boolean",
-            "title": "Archived",
-            "default": false
           }
         },
         "type": "object",
