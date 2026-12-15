@@ -21,6 +21,7 @@ import type { Report } from "../reporting/ReportView";
 import { CaseHistory } from "../reporting/CaseHistory";
 import { FollowUpConfirmation, type CaseTarget } from "./FollowUpConfirmation";
 import { ExecutionRounds } from "./ExecutionRounds";
+import { deniedHint, usePermissions } from "../identity/permissions";
 
 const terminal = (state: string) => isTerminal(state);
 const time = formatTime;
@@ -44,6 +45,9 @@ function TaskListStatus({ state, outcome }: Pick<Run, "state" | "outcome">) {
 }
 
 export function EvaluationRuns({ runId = "", initialTarget = "", allowSubmit = false, debugEnabled = false }: { debugEnabled?: boolean; runId?: string; initialTarget?: string; allowSubmit?: boolean }) {
+  const { can } = usePermissions();
+  const canSubmit = can("action.evaluation.submit");
+  const submitHint = canSubmit ? undefined : deniedHint("action.evaluation.submit");
   const [caseFilter, setCaseFilter] = useState<{ dataset: string; state: string }>();
   const caseSection = useRef<HTMLElement>(null);
   function showCases(dataset: string, state = "") {
@@ -256,7 +260,7 @@ export function EvaluationRuns({ runId = "", initialTarget = "", allowSubmit = f
                   <td>{time(row.created_at)}</td>
                   <td><UpdatedTime updatedAt={row.updated_at} createdAt={row.created_at} /></td>
                   <td><a className="link" href={runLink(row.id)}>查看</a>{" "}
-                    {row.follow_up_enabled && row.state === "cancelled" && <button className="link" type="button" onClick={() => setFollowUp({ runId: row.id })}>续跑测评</button>}</td>
+                    {row.follow_up_enabled && row.state === "cancelled" && <button className="link" type="button" disabled={!canSubmit} title={submitHint} onClick={() => setFollowUp({ runId: row.id })}>续跑测评</button>}</td>
                 </tr>)}</tbody>
               </table>
               {!filteredRuns.length && <div className="empty">{listLoading ? "任务加载中…" : listError ? "任务查询失败" : "当前页没有符合条件的任务"}</div>}
@@ -280,7 +284,7 @@ export function EvaluationRuns({ runId = "", initialTarget = "", allowSubmit = f
               </div>
               {(!terminal(detail.state) || detail.report) && (
                 <div className="inline">
-                  {!terminal(detail.state) && <button disabled={busy} onClick={() => void action("cancel")}>取消测评</button>}
+                  {!terminal(detail.state) && <button disabled={busy || !canSubmit} title={submitHint} onClick={() => void action("cancel")}>取消测评</button>}
                   {detail.report && <a className="primary button" href={`#report/${detail.report.id}`}>
                     <FileText size={16} aria-hidden="true" />查看报告
                   </a>}
@@ -307,7 +311,7 @@ export function EvaluationRuns({ runId = "", initialTarget = "", allowSubmit = f
             <>
             {(detail.follow_up_enabled || detail.job_retry_enabled) && <ExecutionRounds key={`rounds-${detail.id}`} runId={detail.id} state={detail.state} selectJob={showShardLog} />}
             <div ref={logSection} tabIndex={-1}>{jobOutput}</div>
-            <div className="detail-bottom-meta"><span data-testid="cleanup-state">资源清理：{cleanupStatus(detail.cleanup.state).label}</span>{["failed", "not_scheduled"].includes(detail.cleanup.state) && detail.report && <button disabled={busy} onClick={() => void action("cleanup")}>重试资源清理</button>}<ManagementDrawer title="任务标识与归档记录"><h3>状态记录</h3><ol>{detail.events?.map((event) => <li key={event.seq}>{time(event.created_at)} · {({ results_recovered: "结果恢复完成（未重跑）", accepted: "已接收", queued: "排队", preparing: "准备环境", running: "开始执行", aggregating: "汇总结果", completed: "执行完成", failed: "执行失败", cancelled: "取消确认", cancelling: "取消中", execution_unresolved: "结果待查证", execution_cleaned: "清理确认", execution_cleanup_pending: "等待清理" } as Record<string, string>)[event.type] || "状态变更"}</li>)}</ol><p>运行 ID：{detail.id}</p><CopyIdentifier value={detail.id} /><p>清理尝试：{detail.cleanup.attempt_count} 次</p><p data-testid="evaluation-validity">历史报告状态：{detail.report?.validity || "未归档"}</p><p>历史摘要不代表当前证据完整，成绩以报告核验结果为准。</p><pre className="snapshot" data-testid="evaluation-summary">{JSON.stringify(detail.report?.summary || {}, null, 2)}</pre></ManagementDrawer></div>
+            <div className="detail-bottom-meta"><span data-testid="cleanup-state">资源清理：{cleanupStatus(detail.cleanup.state).label}</span>{["failed", "not_scheduled"].includes(detail.cleanup.state) && detail.report && <button disabled={busy || !canSubmit} title={submitHint} onClick={() => void action("cleanup")}>重试资源清理</button>}<ManagementDrawer title="任务标识与归档记录"><h3>状态记录</h3><ol>{detail.events?.map((event) => <li key={event.seq}>{time(event.created_at)} · {({ results_recovered: "结果恢复完成（未重跑）", accepted: "已接收", queued: "排队", preparing: "准备环境", running: "开始执行", aggregating: "汇总结果", completed: "执行完成", failed: "执行失败", cancelled: "取消确认", cancelling: "取消中", execution_unresolved: "结果待查证", execution_cleaned: "清理确认", execution_cleanup_pending: "等待清理" } as Record<string, string>)[event.type] || "状态变更"}</li>)}</ol><p>运行 ID：{detail.id}</p><CopyIdentifier value={detail.id} /><p>清理尝试：{detail.cleanup.attempt_count} 次</p><p data-testid="evaluation-validity">历史报告状态：{detail.report?.validity || "未归档"}</p><p>历史摘要不代表当前证据完整，成绩以报告核验结果为准。</p><pre className="snapshot" data-testid="evaluation-summary">{JSON.stringify(detail.report?.summary || {}, null, 2)}</pre></ManagementDrawer></div>
             </>
           ) : activeTab === "监控快照" ? (
             <MonitorSnapshots key={detail.id} runId={detail.id} terminal={terminal(detail.state)} results={detail.datasets} jobs={detail.job_environments} />
@@ -316,7 +320,7 @@ export function EvaluationRuns({ runId = "", initialTarget = "", allowSubmit = f
               <RunProgress
                 caseErrors={caseErrors}
                 action={retryTarget && detail.follow_up_enabled
-                  ? <button className="link" onClick={() => setFollowUp({ runId: detail.id, target: retryTarget })}>重试 1 个异常 Case</button>
+                  ? <button className="link" disabled={!canSubmit} title={submitHint} onClick={() => setFollowUp({ runId: detail.id, target: retryTarget })}>重试 1 个异常 Case</button>
                   : caseErrors > 0 ? <button className="link" onClick={() => showCases("", "current_errors")}>查看 {caseErrors} 个异常 Case</button>
                   : !performanceTask && (detail.state === "failed" || Number(detail.report?.summary.failed_samples) > 0)
                   && <button className="link" onClick={() => showCases("", "failed")}>查看失败样本</button>}

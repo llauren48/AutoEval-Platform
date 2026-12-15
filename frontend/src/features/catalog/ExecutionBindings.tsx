@@ -1,11 +1,14 @@
 import { SearchableSelect } from "../../shared/ui/SearchableSelect";
 import { useEffect, useState } from "react";
 import { apiGet, apiPost } from "../../shared/api";
+import { deniedHint, usePermissions } from "../identity/permissions";
 
 type Config = { id: string; config_key: string; display_name: string; version: number; version_label: string; kind: string; items: Record<string, unknown>; profile_bindings: Record<string, string> };
 type Profile = { id: string; profile_key: string; version: string; dataset_name: string };
 
 export function ExecutionBindings() {
+  const { can } = usePermissions();
+  const canManageConfig = can("action.config.manage");
   const [profiles, setProfiles] = useState<Profile[]>([]);
   const [configs, setConfigs] = useState<Config[]>([]);
   const [selected, setSelected] = useState("");
@@ -58,7 +61,7 @@ export function ExecutionBindings() {
     <section className="configuration-block"><h3>登记执行规则（Profile）</h3>
       <p>JSON包含profile_key、version、dataset_name、full_manifest_id、可选lite_manifest_id和tool。tool包含family、source_url、revision、scorer_reference、scorer_sha256、parallelism_owner；填写已核实的实际输入。</p>
       <textarea aria-label="Profile契约JSON" rows={8} value={profileJson} onChange={(event) => setProfileJson(event.target.value)} style={{ width: "100%" }} />
-      <button disabled={busy || !profileJson.trim()} onClick={() => void register()}>登记Profile契约</button>
+      <button disabled={busy || !profileJson.trim() || !canManageConfig} title={canManageConfig ? undefined : deniedHint("action.config.manage")} onClick={() => void register()}>登记Profile契约</button>
     </section>
     <h3>绑定配置版本</h3><label>待绑定配置版本 <SearchableSelect aria-label="待绑定配置版本" value={selected} onChange={(event) => {
       setSelected(event.target.value); setBindings(configs.find((row) => row.id === event.target.value)?.profile_bindings || {});
@@ -67,7 +70,7 @@ export function ExecutionBindings() {
       <option value="">请选择匹配的Profile</option>{profiles.filter((row) => row.dataset_name === dataset).map((row) => <option key={row.id} value={row.id}>{row.profile_key} · {row.version}</option>)}
     </SearchableSelect></label>)}
     <label>绑定后版本名称 <input aria-label="绑定后版本名称" value={version} onChange={(event) => setVersion(event.target.value)} /></label>
-    <button disabled={busy || !config || !version.trim() || Object.keys(config.items).some((name) => !bindings[name])} onClick={() => void save()}>保存执行绑定新版本</button>
+    <button disabled={busy || !config || !version.trim() || !canManageConfig || Object.keys(config.items).some((name) => !bindings[name])} title={canManageConfig ? undefined : deniedHint("action.config.manage")} onClick={() => void save()}>保存执行绑定新版本</button>
     <p role="status">{message}</p>
     {spec !== null && <details><summary>查看冻结执行规格与阻塞原因</summary><pre style={{ overflow: "auto" }}>{JSON.stringify(spec, null, 2)}</pre></details>}
     <p>本面板最多加载200条配置/契约；列表不完整时请使用API分页，完整分页交互待完善。</p>

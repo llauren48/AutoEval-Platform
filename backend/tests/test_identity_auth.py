@@ -14,6 +14,7 @@ from autoeval.entrypoints.api import create_app
 from autoeval.identity import ensure_superadmin_bootstrap
 from autoeval.identity.models import OAuthState, PasswordCredential, PlatformUser, UserSession
 from autoeval.identity.passwords import hash_password
+from autoeval.identity.permissions import DEFAULT_GRANTS
 from autoeval.identity.providers import (
     GitCodeProvider,
     GitHubProvider,
@@ -358,6 +359,8 @@ async def test_me_local_mode_returns_local_operator():
         "email": None,
         "avatar_url": None,
         "role": "superadmin",
+        # 本地模式以超级管理员身份运行，天然拥有全部功能权限
+        "permissions": sorted(DEFAULT_GRANTS),
     }
 
 

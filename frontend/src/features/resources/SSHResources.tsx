@@ -8,6 +8,7 @@ import { apiGetOptions, apiPost } from "../../shared/api";
 
 import type { NodeRegistration } from "../evaluation/types";
 import { groupSshHosts, matchesSshHost } from "../planning/sshHosts";
+import { deniedHint, usePermissions } from "../identity/permissions";
 
 type Resource = NodeRegistration & { id: string; binding_key: string; host: string; port: number; username: string; fingerprint: string; workdir: string; native_tool_root: string | null; native_bridge_sha256: string | null; native_lock_sha256: string | null; native_tool_revision: string | null };
 
@@ -22,6 +23,8 @@ export function SSHResources({ adding: routeAdding, onAdd, onCancel, onSaved, on
   onSaved?: () => void;
   onBack?: () => void;
 } = {}) {
+  const { can } = usePermissions();
+  const canManage = can("action.resources.ssh.manage");
   const [localAdding, setLocalAdding] = useState(false);
   const adding = routeAdding ?? localAdding;
   const [query, setQuery] = useState("");
@@ -107,7 +110,7 @@ export function SSHResources({ adding: routeAdding, onAdd, onCancel, onSaved, on
       <h2>{fields.binding_key}</h2>
       <p role="status">{message || checks[createdId]?.detail}</p>
       <div className="inline">
-        <button disabled={busy} onClick={() => void validate([createdId])}>验证 SSH 连接</button>
+        <button disabled={busy || !canManage} title={canManage ? undefined : deniedHint("action.resources.ssh.manage")} onClick={() => void validate([createdId])}>验证 SSH 连接</button>
         <button className="primary" disabled={busy} onClick={finish}>{onBack ? "返回控制台" : "返回资源池"}</button>
       </div>
     </> : <form className="stack" onSubmit={event => { event.preventDefault(); void save(); }}>
@@ -124,7 +127,8 @@ export function SSHResources({ adding: routeAdding, onAdd, onCancel, onSaved, on
       {message && <p role="alert">{message}</p>}
       <div className="inline">
         <button type="button" disabled={busy} onClick={() => { resetForm(); if (onCancel) onCancel(); else setLocalAdding(false); }}>取消</button>
-        <button className="primary" disabled={busy || (!secret && !credentialRef) || Object.values(fields).some(value => !value.trim())}>保存节点</button>
+        <button className="primary" disabled={busy || !canManage || (!secret && !credentialRef) || Object.values(fields).some(value => !value.trim())}
+          title={canManage ? undefined : deniedHint("action.resources.ssh.manage")}>保存节点</button>
       </div>
     </form>}
   </Card>;
@@ -134,7 +138,7 @@ export function SSHResources({ adding: routeAdding, onAdd, onCancel, onSaved, on
   return <Card className="stack ssh-pool">
     <div className="spread"><h2>SSH 节点</h2><div className="inline">
       {onBack && <button onClick={onBack}>返回控制台</button>}
-      <button className="primary" onClick={() => onAdd ? onAdd() : setLocalAdding(true)}>添加节点</button>
+      <button className="primary" disabled={!canManage} title={canManage ? undefined : deniedHint("action.resources.ssh.manage")} onClick={() => onAdd ? onAdd() : setLocalAdding(true)}>添加节点</button>
     </div></div>
     <p className="muted">连接验证检查 SSH 基础环境。容器工具和数据目录按测评任务预检。</p>
     {loading ? <p role="status">正在加载节点…</p> : loadError ? <div className="inline"><p role="alert">{loadError}</p><button onClick={() => setRevision(value => value + 1)}>重新加载</button></div> : !rows.length ? <p>当前资源池为空。添加节点后即可回控制台选择。</p> : <>
@@ -165,7 +169,7 @@ export function SSHResources({ adding: routeAdding, onAdd, onCancel, onSaved, on
                 {registration.mounts.map(mount => <small key={mount.target}>{mount.source} → {mount.target}</small>)}
               </div>)}
             </details> : row.native_tool_revision ? <span title={row.native_tool_revision}>AISBench 原生 · {row.native_tool_revision.slice(0, 12)}</span> : "按服务端配置"}</td>
-            <td><button disabled={busy} onClick={() => void validate(host.resources.map(resource => resource.id))}>
+            <td><button disabled={busy || !canManage} title={canManage ? undefined : deniedHint("action.resources.ssh.manage")} onClick={() => void validate(host.resources.map(resource => resource.id))}>
               {grouped ? `验证 ${host.resources.length} 项连接` : "验证 SSH 连接"}</button></td>
           </tr>;
         })}

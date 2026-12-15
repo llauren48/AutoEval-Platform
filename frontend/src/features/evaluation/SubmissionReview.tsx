@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { apiGet, apiPost } from "../../shared/api";
+import { deniedHint, usePermissions } from "../identity/permissions";
 import type { Config, Resource, Target } from "./types";
 import type { components } from "../../shared/types/api";
 
@@ -11,6 +12,8 @@ export function SubmissionReview({ config, target, resource, resourceKind, busy,
   config: Config | null; target: Target | null; resource: Resource | null; resourceKind: string;
   busy: boolean; submit: () => void;
 }) {
+  const { can } = usePermissions();
+  const canSubmit = can("action.evaluation.submit");
   const [checks, setChecks] = useState<{ label: string; ok: boolean; message: string }[]>([]);
   const [spec, setSpec] = useState<Spec | null>(null);
   const [checking, setChecking] = useState(false);
@@ -53,7 +56,8 @@ export function SubmissionReview({ config, target, resource, resourceKind, busy,
     {checkedAt > 0 && <small>检查时间：{new Date(checkedAt).toLocaleTimeString("zh-CN")}</small>}
     {spec && <details><summary>本次执行范围</summary><dl><dt>模型 / 配置版本</dt><dd>{target?.remote_model} / {config?.version_label}</dd><dt>资源</dt><dd>{resource?.binding_key}</dd><dt>GPQA Lite 样本数</dt><dd>{spec.spec.items[0]?.sample_count ?? "未配置"}</dd><dt>请求上限 / 回答长度上限</dt><dd>5 次 / {(config?.items.GPQA as SavedParams | undefined)?.output} Token</dd><dt>样本清单</dt><dd>{spec.spec.items[0]?.manifest_id || "未绑定"}</dd></dl></details>}
     <label className="inline"><input type="checkbox" checked={confirmed} disabled={!ready} onChange={(e) => setConfirmed(e.target.checked)} />确认本次范围及资源，开始探索测评</label>
-    <button className="primary" disabled={!ready || !confirmed || checking || busy} onClick={() => {
+    <button className="primary" disabled={!ready || !confirmed || checking || busy || !canSubmit}
+      title={canSubmit ? undefined : deniedHint("action.evaluation.submit")} onClick={() => {
       if (Date.now() - checkedAt > 300000) { setConfirmed(false); setChecks([]); setCheckedAt(0); return; }
       submit();
     }}>发起测评</button>

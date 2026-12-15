@@ -1,7 +1,8 @@
-"""Backend session and role guards applied at the API assembly layer.
+"""Backend session, role and feature-permission guards applied at the API assembly layer.
 
-Business routers are protected by ``require_user`` (any valid session),
-admin routers additionally by ``require_admin``. In ``local`` auth mode both
+Business routers are protected by ``require_user`` (any valid session) and
+``require_feature_permission`` (page/action permissions for regular users);
+admin routers additionally by ``require_admin``. In ``local`` auth mode all
 guards pass immediately, preserving the development-only bypass.
 """
 
@@ -14,7 +15,19 @@ from fastapi import HTTPException, Request
 from sqlalchemy import or_, select
 from sqlalchemy.exc import SQLAlchemyError
 
-from autoeval.identity.models import PlatformUser, UserSession
+from autoeval.identity.models import (
+    PlatformUser,
+    UserSession,
+    permission_overrides,
+)
+from autoeval.identity.permissions import (
+    ADMIN_ROLES,
+    PERMISSION_KEYS,
+    check_permission,
+    effective_permissions,
+    permission_for_request,
+    permission_labels,
+)
 from autoeval.infrastructure.config import Settings
 
 logger = logging.getLogger("autoeval.identity")
@@ -34,6 +47,7 @@ class Principal:
     email: str | None
     avatar_url: str | None
     role: str
+    permissions: frozenset[str] = frozenset()
 
     def as_view(self) -> dict:
         return {
@@ -44,6 +58,7 @@ class Principal:
             "email": self.email,
             "avatar_url": self.avatar_url,
             "role": self.role,
+            "permissions": sorted(self.permissions),
         }
 
 
@@ -58,6 +73,7 @@ def local_principal() -> Principal:
         email=None,
         avatar_url=None,
         role="superadmin",
+        permissions=PERMISSION_KEYS,
     )
 
 
@@ -84,13 +100,15 @@ async def _resolve_session_principal(request: Request) -> Principal | None:
                     )
                 )
             ).first()
+            if row is None:
+                return None
+            # 功能权限每个请求实时读取：管理员取消勾选后无需吊销会话即可生效。
+            overrides = await permission_overrides(session, row[0].id)
     except SQLAlchemyError:
         # 会话校验依赖数据库；失败时拒绝放行，而不是默认放行
         logger.exception("session resolve failed")
         raise HTTPException(503, "Authentication service unavailable")
-    if row is None:
-        return None
-    return principal_from_user(row[0])
+    return principal_from_user(row[0], overrides)
 
 
 async def resolve_principal(request: Request) -> Principal | None:
@@ -115,7 +133,9 @@ async def resolve_principal(request: Request) -> Principal | None:
     return None
 
 
-def principal_from_user(user: PlatformUser) -> Principal:
+def principal_from_user(
+    user: PlatformUser, overrides: dict[str, bool] | None = None
+) -> Principal:
     return Principal(
         id=str(user.id),
         provider=user.provider,
@@ -124,6 +144,7 @@ def principal_from_user(user: PlatformUser) -> Principal:
         email=user.email,
         avatar_url=user.avatar_url,
         role=user.role,
+        permissions=effective_permissions(user.role, overrides),
     )
 
 
@@ -165,10 +186,24 @@ async def require_user(request: Request) -> Principal:
     return principal
 
 
+async def require_feature_permission(request: Request) -> Principal:
+    """登录用户守卫 + 功能权限校验。
+
+    业务路由统一挂载本函数：按请求方法与路径查出所需权限键，
+    普通用户缺少权限时返回 403；管理员及以上始终放行。
+    未登记在权限目录中的接口（如管理员专属、诊断类）保持原有行为。
+    """
+    principal = await require_user(request)
+    required = permission_for_request(request.method, request.url.path)
+    if required is None or check_permission(principal.role, principal.permissions, required):
+        return principal
+    raise HTTPException(403, f"缺少「{permission_labels(required)}」权限，请联系管理员开通")
+
+
 async def require_admin(request: Request) -> Principal:
     """管理员及以上（admin / superadmin）均可通过。"""
     principal = await require_user(request)
-    if principal.role not in ("admin", "superadmin"):
+    if principal.role not in ADMIN_ROLES:
         raise HTTPException(403, "Admin role required")
     return principal
 

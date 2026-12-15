@@ -29,7 +29,7 @@ from autoeval.evaluation.task_monitor import router as task_monitor_router
 from autoeval.identity import cleanup_expired_identity_rows, ensure_superadmin_bootstrap
 from autoeval.identity import router as identity_router
 from autoeval.identity.admin import router as admin_router
-from autoeval.identity.guards import require_admin, require_user
+from autoeval.identity.guards import require_admin, require_feature_permission
 from autoeval.infrastructure.audit import router as audit_router
 from autoeval.infrastructure.config import Settings, get_settings
 from autoeval.infrastructure.db import create_database
@@ -101,10 +101,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         await app.state.engine.dispose()
 
     app = FastAPI(title="AutoEval Backend", version="0.1.0", lifespan=lifespan)
-    # 业务入口统一鉴权：user_auth = 需有效会话（本地模式自动放行），
-    # admin_auth = 额外要求管理员角色（审计查询、平台级 Langfuse 配置）。
-    user_guard = [Depends(require_user)]
-    admin_guard = [Depends(require_user), Depends(require_admin)]
+    # 业务入口统一鉴权：user_guard = 有效会话 + 普通用户功能权限（页面/关键写操作），
+    # admin_guard = 额外要求管理员角色（审计查询、平台级 Langfuse 配置）。
+    user_guard = [Depends(require_feature_permission)]
+    admin_guard = [Depends(require_feature_permission), Depends(require_admin)]
     app.include_router(identity_router)
     # 管理接口在路由内自带 require_admin 依赖（需要 Principal 记录审计 actor）
     app.include_router(admin_router)

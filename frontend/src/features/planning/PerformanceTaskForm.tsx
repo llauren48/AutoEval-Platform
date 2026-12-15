@@ -5,6 +5,7 @@ import { ManagementDrawer } from "../../shared/ui/ManagementDrawer";
 import { ModelServices } from "../resources/ModelServices";
 import { serviceLabel } from "../resources/serviceKind";
 import { apiPost } from "../../shared/api";
+import { deniedHint, usePermissions } from "../identity/permissions";
 import { usePlanningJobStatus } from "./usePlanningJobStatus";
 import { PreflightStatus, type PreflightStatusFields } from "./PreflightStatus";
 import type { PreflightProgress } from "./PreflightNodes";
@@ -49,6 +50,8 @@ export function PerformanceTaskForm({ poolRevision, onManagePool }: Props) {
   const [mode, setMode] = useState("smoke");
   const [seconds, setSeconds] = useState("60");
   const [traces, setTraces] = useState("1");
+  const { can } = usePermissions();
+  const canSubmit = can("action.evaluation.submit");
   const [check, setCheck] = useState<Check | null>(null);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
@@ -169,7 +172,7 @@ export function PerformanceTaskForm({ poolRevision, onManagePool }: Props) {
       </div>
       <div className="pf-actions">
         <button type="button" disabled={busy || checking} onClick={() => void act(false)}>环境预检</button>
-        <button type="submit" className="primary" disabled={busy || !ready}>提交性能测评</button>
+        <button type="submit" className="primary" disabled={busy || !ready || !canSubmit} title={canSubmit ? undefined : deniedHint("action.evaluation.submit")}>提交性能测评</button>
       </div>
     </div>
   </form>;

@@ -32,6 +32,7 @@ import {
   Database,
   Settings2,
   ShieldAlert,
+  ShieldCheck,
   Sparkles,
   Trophy,
   Users,
@@ -44,7 +45,17 @@ import { LoginPage } from "../features/identity/LoginPage";
 import { UserArea } from "../features/identity/UserArea";
 import { AdminUsers } from "../features/admin/AdminUsers";
 import { AdminConfig } from "../features/admin/AdminConfig";
+import { AdminPermissions } from "../features/admin/AdminPermissions";
 import { useCurrentUser, useGateProviders } from "../features/identity/useCurrentUser";
+import {
+  PermissionContext,
+  PAGE_PERMISSIONS,
+  PERMISSION_LABELS,
+  requiredPermission,
+  usePermissions,
+  type PermissionKey,
+  type PermissionState,
+} from "../features/identity/permissions";
 import "../styles/index.css";
 
 const menus = [
@@ -60,6 +71,7 @@ const menus = [
 // 管理员专属导航：仅角色为 admin 的登录用户可见（受后端 require_admin 双重校验）
 const adminMenus = [
   { id: "admin/users", label: "用户管理", icon: Users },
+  { id: "admin/permissions", label: "权限管理", icon: ShieldCheck },
   { id: "admin/config", label: "平台配置", icon: Settings2 },
 ];
 const allMenus = [...menus, ...adminMenus];
@@ -145,6 +157,7 @@ export function App() {
     leaderboard: "按来源与比较条件查看模型成绩。",
     "data-workbench": "管理员评审报告成绩、维护榜单数据及导入官方来源；普通用户只读公布榜单。",
     "admin/users": "查看平台账号、调整角色、停用与恢复账号；所有变更写入审计记录。",
+    "admin/permissions": "为普通用户勾选可用的页面与关键操作；取消后立即生效，管理员账号不受限制。",
     "admin/config": "维护预算开关与 Langfuse 链接等平台级配置，保存后立即生效。",
   };
 
@@ -222,12 +235,29 @@ export function App() {
   // 管理员及以上（admin / superadmin）可见管理入口；具体操作权力由后端按角色裁决
   const isAdmin = user?.role === "admin" || user?.role === "superadmin";
 
+  // 普通用户的功能权限：页面可见性 + 关键写操作；管理员以上始终全部可用
+  const granted = new Set<string>(user?.permissions ?? []);
+  const permissionState: PermissionState = {
+    can: (key: PermissionKey) => Boolean(isAdmin) || granted.has(key),
+    isAdmin: Boolean(isAdmin),
+  };
+  const visibleMenus = (isAdmin ? allMenus : menus).filter((menu) => {
+    if (menu.id === "data-workbench") return workbenchEnabled && Boolean(isAdmin);
+    if (menu.id.startsWith("admin/")) return Boolean(isAdmin);
+    const required = PAGE_PERMISSIONS[menu.id];
+    return !required || permissionState.can(required);
+  });
+  const pageRequired = requiredPermission(page);
+  const pageDenied = Boolean(user) && !isAdmin && pageRequired !== null && !permissionState.can(pageRequired);
+  const firstAllowed = visibleMenus.find((menu) => !menu.id.startsWith("admin/"))?.id ?? null;
+
   const activeMenu = consolePage ? "console" : evaluationPage || page.startsWith("planned-run/") ? "tasks"
     : page.startsWith("report/") ? "reports"
     : page.startsWith("config/") ? "config"
     : page;
 
   return (
+    <PermissionContext.Provider value={permissionState}>
     <div className="shell">
       <aside className="sidebar">
         <div className="brand">
@@ -236,7 +266,7 @@ export function App() {
         </div>
         <div className="workspace">工作空间：本地单工作空间</div>
         <nav aria-label="主菜单">
-          {(isAdmin ? allMenus : menus).filter(menu => menu.id !== "data-workbench" || (workbenchEnabled && isAdmin)).map((menu) => (
+          {visibleMenus.map((menu) => (
             <a
               key={menu.id}
               aria-label={menu.label}
@@ -283,6 +313,25 @@ export function App() {
           </div>
         </header>}
 
+        {pageDenied && pageRequired && (
+          <section className="card admin-forbidden" role="alert">
+            <div className="admin-forbidden-head">
+              <ShieldAlert size={22} />
+              <h2>403 · 缺少功能权限</h2>
+            </div>
+            <p>
+              当前账号未被授予「{PERMISSION_LABELS[pageRequired]}」权限，无法查看该页面或执行对应操作。如需开通，请联系管理员在「权限管理」中勾选。
+            </p>
+            {firstAllowed ? (
+              <button className="primary" type="button" onClick={() => go(firstAllowed)}>
+                前往可访问页面
+              </button>
+            ) : (
+              <p>当前账号没有任何可访问页面，请联系管理员在「权限管理」中重新勾选。</p>
+            )}
+          </section>
+        )}
+        {!pageDenied && (<>
         {page === "home" && <Overview go={go} />}
         {(consolePage || (poolPage && poolReturn)) && <div hidden={!consolePage}>
           <EvaluationConsoleTabs initialTarget={initialTarget} page={consolePage ? page : poolReturn!} go={go} poolRevision={poolRevision} onManagePool={(add) => {
@@ -329,6 +378,7 @@ export function App() {
 
         {page === "leaderboard" && (<div className="stack"><PublishedLeaderboard /><details onToggle={(event) => setCandidateScoresOpen(event.currentTarget.open)}><summary>平台运行报告候选成绩（未人工评审）</summary>{candidateScoresOpen && <RealLeaderboard open={(id) => go(`report/${id}`)} />}</details></div>)}
         {workbenchEnabled && page === "data-workbench" && isAdmin && <DataWorkbench />}
+        </>)}
         {(page.startsWith("admin/") || page === "data-workbench") && user && !isAdmin && (
           <section className="card admin-forbidden" role="alert">
             <div className="admin-forbidden-head">
@@ -341,6 +391,7 @@ export function App() {
         )}
         {page === "admin/users" && isAdmin && user && <AdminUsers notify={setToast} viewer={user} />}
         {page === "admin/config" && isAdmin && <AdminConfig notify={setToast} />}
+        {page === "admin/permissions" && isAdmin && <AdminPermissions notify={setToast} />}
 
         <footer className="page-foot">
           AutoEval · 智能测评平台
@@ -354,10 +405,12 @@ export function App() {
         </div>
       )}
     </div>
+    </PermissionContext.Provider>
   );
 }
 
 function Overview({ go }: { go: (path: string) => void }) {
+  const { can } = usePermissions();
   return (
     <div className="stack overview">
       <section className="overview-hero">
@@ -370,10 +423,19 @@ function Overview({ go }: { go: (path: string) => void }) {
             在任务中跟踪执行进度，在报告中查看各数据集成绩。
           </p>
           <div className="inline">
-            <button className="primary" onClick={() => go("console")}>
+            <button
+              className="primary"
+              disabled={!can("action.evaluation.submit")}
+              title={can("action.evaluation.submit") ? undefined : "缺少发起测评权限，请联系管理员开通"}
+              onClick={() => go("console")}
+            >
               <Play size={17} />发起精度测评
             </button>
-            <button onClick={() => go("reports")}>
+            <button
+              disabled={!can("page.reports")}
+              title={can("page.reports") ? undefined : "缺少报告管理权限，请联系管理员开通"}
+              onClick={() => go("reports")}
+            >
               查看测评报告<ChevronRight size={16} />
             </button>
           </div>
@@ -427,10 +489,10 @@ function Overview({ go }: { go: (path: string) => void }) {
         </Card>
       </div>
       <div className="overview-lower">
-        <RecentReports />
+        {can("page.reports") && <RecentReports />}
         <Card title="快速入口">
           <div className="quick-grid">
-            {menus.filter((menu) => ["config", "tasks", "leaderboard"].includes(menu.id)).map((menu) => (
+            {menus.filter((menu) => ["config", "tasks", "leaderboard"].includes(menu.id) && can(PAGE_PERMISSIONS[menu.id])).map((menu) => (
               <button key={menu.id} onClick={() => go(menu.id)}>
                 <menu.icon size={22} />
                 <div>
@@ -442,7 +504,7 @@ function Overview({ go }: { go: (path: string) => void }) {
             ))}
           </div>
         </Card>
-        <RecentTasks />
+        {can("page.tasks") && <RecentTasks />}
       </div>
       <Note><Info size={17} />比较成绩时，请核对数据集和样本清单。报告会在基线可比时显示差值。</Note>
     </div>

@@ -10,6 +10,7 @@ import type { Param, Profile } from "../evaluation/types";
 import { baseParams } from "../evaluation/logic";
 import { DatasetTree } from "./datasetTree";
 import { ParameterCards } from "./parameterCards";
+import { deniedHint, usePermissions } from "../identity/permissions";
 
 export function Configurations({ profiles, setProfiles, go, notify, owner, onOwnerChange }: {
   profiles: Profile[];
@@ -19,6 +20,8 @@ export function Configurations({ profiles, setProfiles, go, notify, owner, onOwn
   owner: string;
   onOwnerChange: (value: string) => void;
 }) {
+  const { can } = usePermissions();
+  const canManageConfig = can("action.config.manage");
   const [catalogNames, setCatalogNames] = useState<string[]>([]);
   const [catalogError, setCatalogError] = useState("");
   useEffect(() => {
@@ -211,7 +214,8 @@ export function Configurations({ profiles, setProfiles, go, notify, owner, onOwn
                   <button onClick={() => setEditing(null)}>取消</button>
                   <button
                     className="primary"
-                    disabled={saving || !versionName.trim() || !editing.items.length}
+                    disabled={saving || !canManageConfig || !versionName.trim() || !editing.items.length}
+                    title={canManageConfig ? undefined : deniedHint("action.config.manage")}
                     onClick={async () => {
                       if (saving) return;
                       const invalid = document.querySelector<HTMLInputElement>(".adapter-fields :invalid");

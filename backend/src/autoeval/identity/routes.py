@@ -20,7 +20,13 @@ from autoeval.identity.guards import (
     principal_from_user,
     resolve_principal,
 )
-from autoeval.identity.models import OAuthState, PasswordCredential, PlatformUser, UserSession
+from autoeval.identity.models import (
+    OAuthState,
+    PasswordCredential,
+    PlatformUser,
+    UserSession,
+    permission_overrides,
+)
 from autoeval.identity.passwords import DUMMY_HASH, verify_password
 from autoeval.identity.providers import OAuthFlowError, available_providers
 from autoeval.identity.schemas import (
@@ -168,12 +174,14 @@ async def password_login(request: Request, response: Response, body: PasswordLog
             credential.failed_attempts = 0
             credential.locked_until = None
             session_id = _new_session(session, user.id, settings)
+            # 登录响应与会话解析共用同一份覆盖项，避免响应里报“已开通”但实际被拒。
+            overrides = await permission_overrides(session, user.id)
             await session.commit()
     except SQLAlchemyError:
         logger.error("password login database unavailable")
         raise HTTPException(503, "登录服务暂不可用，请重试") from None
     _set_session_cookie(response, session_id, settings)
-    return {"data": principal_from_user(user).as_view()}
+    return {"data": principal_from_user(user, overrides).as_view()}
 
 
 @router.get("/providers", response_model=AuthResponse[list[ProviderOption]])

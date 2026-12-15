@@ -4,6 +4,7 @@ import { serviceLabel, serviceLabels, type ServiceKind } from "./serviceKind";
 import "./ModelServices.css";
 import { isDebugModel, isModelScopeId, isTestModel } from "../catalog/modelIdentities";
 import { SearchableSelect } from "../../shared/ui/SearchableSelect";
+import { deniedHint, usePermissions } from "../identity/permissions";
 import { useEffect, useState } from "react";
 import { apiGetOptions } from "../../shared/api";
 import { REGISTRY_PAGE_SIZE } from "../../shared/constants";
@@ -61,6 +62,8 @@ async function api<T>(path: string, body?: unknown): Promise<T> {
   return result.data;
 }
 export function ServiceBindings({ onUse }: { onUse?: (id: string) => void }) {
+  const { can } = usePermissions();
+  const canManageConfig = can("action.config.manage");
   const [models, setModels] = useState<Model[]>([]);
   const [choices, setChoices] = useState<Choice[]>([]);
   const [versions, setVersions] = useState<Version[]>([]);
@@ -169,7 +172,8 @@ export function ServiceBindings({ onUse }: { onUse?: (id: string) => void }) {
     <p>{kind === "local" ? "填写测评机使用的 HTTP 或 HTTPS 基础地址，可包含端口。保存时不会连接模型服务。" : "使用已加入平台允许列表的 HTTPS 地址，填写模型列表和推理接口共用的基础路径。"}</p>
     <label>{kind === "local" ? "部署的模型名" : "厂商模型 ID"}<input placeholder={kind === "local" ? "部署时指定的服务模型名" : "厂商接口使用的模型标识"} value={remoteModel} onChange={e => setRemoteModel(e.target.value)} /></label>
     <label className="field-wide">{kind === "local" ? "本地服务访问密钥（选填）" : "厂商 API Key"}<input type="password" autoComplete="off" value={key} onChange={e => setKey(e.target.value)} /></label>
-    <button disabled={busy || (kind === "official" && !key.trim()) || !versionId || !baseUrl.trim() || !remoteModel.trim()} onClick={() => perform(async () => {
+    <button disabled={busy || !canManageConfig || (kind === "official" && !key.trim()) || !versionId || !baseUrl.trim() || !remoteModel.trim()}
+      title={canManageConfig ? undefined : deniedHint("action.config.manage")} onClick={() => perform(async () => {
       const credential = key.trim() ? await api<{ credential_ref: string }>("/credentials", { value: key }) : undefined;
       setKey("");
       const target = await api<{ id: string }>("/target-bindings", {

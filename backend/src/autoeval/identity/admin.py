@@ -21,12 +21,25 @@ from autoeval.identity.guards import Principal, require_admin
 from autoeval.identity.models import (
     PasswordCredential,
     PlatformUser,
+    UserPermission,
     UserSession,
     active_superadmins,
+    permission_overrides,
 )
 from autoeval.identity.passwords import hash_password
+from autoeval.identity.permissions import (
+    PERMISSION_KEYS,
+    catalog_view,
+    effective_permissions,
+)
 from autoeval.identity.providers import available_providers
-from autoeval.identity.schemas import AdminConfigView, AdminUserView, CreatePasswordUser
+from autoeval.identity.schemas import (
+    AdminConfigView,
+    AdminUserView,
+    CreatePasswordUser,
+    PermissionCatalogView,
+    UserPermissionsView,
+)
 from autoeval.infrastructure.audit import record_audit
 from autoeval.infrastructure.config import Settings
 from autoeval.infrastructure.platform_config import (
@@ -270,6 +283,98 @@ async def update_user(
         logger.exception("update user failed user_id=%s", user_id)
         raise HTTPException(503, "用户更新失败，请重试") from exc
     return {"data": _user_view(target), "request_id": request.state.request_id}
+
+
+class PermissionPatch(BaseModel):
+    """部分更新：只传变更的权限键，未传的沿用当前值。"""
+
+    grants: dict[str, bool]
+
+
+@router.get("/permissions/catalog", response_model=Envelope[PermissionCatalogView])
+async def permission_catalog(request: Request, principal: Principal = ADMIN_GUARD):
+    return {"data": {"items": catalog_view()}, "request_id": request.state.request_id}
+
+
+@router.get("/users/{user_id}/permissions", response_model=Envelope[UserPermissionsView])
+async def get_user_permissions(
+    request: Request, user_id: uuid_lib.UUID, principal: Principal = ADMIN_GUARD
+):
+    try:
+        async with request.app.state.sessions() as session:
+            target = await session.get(PlatformUser, user_id)
+            if target is None:
+                raise HTTPException(404, "用户不存在")
+            overrides = await permission_overrides(session, target.id)
+    except SQLAlchemyError as exc:
+        logger.exception("load user permissions failed user_id=%s", user_id)
+        raise HTTPException(503, "权限读取失败，请重试") from exc
+    return {"data": _permission_view(target, overrides), "request_id": request.state.request_id}
+
+
+@router.patch("/users/{user_id}/permissions", response_model=Envelope[UserPermissionsView])
+async def update_user_permissions(
+    request: Request,
+    user_id: uuid_lib.UUID,
+    patch: PermissionPatch,
+    principal: Principal = ADMIN_GUARD,
+):
+    if not patch.grants:
+        raise HTTPException(422, "没有需要更新的权限项")
+    unknown = sorted(set(patch.grants) - PERMISSION_KEYS)
+    if unknown:
+        raise HTTPException(422, f"未知权限项：{'、'.join(unknown)}")
+    actor = _actor(principal)
+    try:
+        async with request.app.state.sessions() as session:
+            target = await session.get(PlatformUser, user_id)
+            if target is None:
+                raise HTTPException(404, "用户不存在")
+            if target.role != "regular":
+                # 管理员与超管始终拥有全部权限，避免出现“已取消但仍可用”的错觉
+                raise HTTPException(403, "管理员与超级管理员拥有全部权限，无需配置")
+            for key, granted in patch.grants.items():
+                await session.execute(
+                    insert(UserPermission)
+                    .values(
+                        user_id=target.id,
+                        permission_key=key,
+                        granted=granted,
+                        updated_by=actor,
+                    )
+                    .on_conflict_do_update(
+                        constraint="uq_user_permission_user_key",
+                        set_={"granted": granted, "updated_by": actor},
+                    )
+                )
+            _audit(
+                request,
+                session,
+                principal,
+                action="user.permissions.update",
+                resource_id=str(target.id),
+                resource_type="platform_user",
+                details={"grants": patch.grants},
+            )
+            overrides = await permission_overrides(session, target.id)
+            await session.commit()
+    except SQLAlchemyError as exc:
+        logger.exception("update user permissions failed user_id=%s", user_id)
+        raise HTTPException(503, "权限保存失败，请重试") from exc
+    return {"data": _permission_view(target, overrides), "request_id": request.state.request_id}
+
+
+def _permission_view(user: PlatformUser, overrides: dict[str, bool]) -> dict:
+    """逐用户权限视图：目录顺序 + 有效授权值。"""
+    effective = effective_permissions(user.role, overrides)
+    return {
+        "user_id": str(user.id),
+        "login": user.login,
+        "display_name": user.display_name,
+        "role": user.role,
+        "editable": user.role == "regular",
+        "items": [{**item, "granted": item["key"] in effective} for item in catalog_view()],
+    }
 
 
 def _config_view(settings: Settings) -> dict:

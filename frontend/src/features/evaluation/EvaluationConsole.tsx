@@ -16,6 +16,7 @@ import { ParameterCards } from "../catalog/parameterCards";
 import { useDefaultConfig, useOptions } from "./hooks";
 import { eligibleConfig, eligibleTarget, withSelected } from "./logic";
 import { useExplorationSubmission } from "./submitIntent";
+import { deniedHint, usePermissions } from "../identity/permissions";
 import type { Config, Profile, Resource, Target } from "./types";
 
 export function EvaluationConsole({ profiles, setProfiles, notify }: {
@@ -23,6 +24,8 @@ export function EvaluationConsole({ profiles, setProfiles, notify }: {
   setProfiles: (p: Profile[]) => void;
   notify: (s: string) => void;
 }) {
+  const { can } = usePermissions();
+  const canManageConfig = can("action.config.manage");
   const configs = useOptions<Config>("/test-configs");
   const targets = useOptions<Target>("/target-bindings");
   const docker = useOptions<Resource>("/resources");
@@ -247,7 +250,8 @@ export function EvaluationConsole({ profiles, setProfiles, notify }: {
           <div className="actions">
             <button onClick={() => setDrawer(false)}>取消</button>
             <button
-              disabled={saving || !newConfigName.trim() || !newVersionName.trim() || !draftParams.GPQA}
+              disabled={saving || !newConfigName.trim() || !newVersionName.trim() || !draftParams.GPQA || !canManageConfig}
+              title={canManageConfig ? undefined : deniedHint("action.config.manage")}
               className="primary"
               onClick={async () => {
                 if (saving || !config) return;

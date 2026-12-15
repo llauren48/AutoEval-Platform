@@ -40,6 +40,16 @@ FastAPI 提供接口，Temporal 执行工作流与活动，PostgreSQL 保存业�
 两者均接收 JSON 字段 `username`、`password`。登录后使用与 OAuth 相同的会话和退出入口。
 第三方入口按 `AE_OAUTH_ENABLED_PROVIDERS` 和对应应用凭据启用，缺少配置时按钮显示「未配置」。
 
+### 功能权限管理
+
+管理员和超级管理员在「权限管理」页为普通用户逐项勾选页面访问和关键操作；管理员账号始终拥有全部权限。
+权限目录定义在 `src/autoeval/identity/permissions.py`，覆盖项存于 `user_permission` 表，未写入的键按目录默认值判断。
+当前默认策略为存量功能开启、新增功能关闭；`GET /auth/me` 返回当前生效的权限键，前端据此隐藏菜单、拦截页面并禁用按钮。
+后端在每个请求上按方法与路径映射重新判定（`action.evaluation.submit`、`action.config.manage`、
+`action.resources.ssh.manage` 及页面读取键），取消勾选后下一次请求立即生效，无需重新登录。
+管理接口为 `GET /api/autoeval/v1/admin/permissions/catalog`、`GET|PATCH /api/autoeval/v1/admin/users/{user_id}/permissions`，
+变更写入审计记录 `user.permissions.update`。
+
 ### AiClusterHub 对接模式
 
 `AE_AUTH_MODE=aiclusterhub` 用于作为 AiClusterHub 子应用运行：对接层注入 `X-AE-Auth-Token`

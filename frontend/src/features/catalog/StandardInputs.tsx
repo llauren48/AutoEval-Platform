@@ -7,6 +7,7 @@ import "./StandardInputDrawers.css";
 import { AdapterFields } from "./AdapterFields";
 import { useEffect, useRef, useState } from "react";
 import { apiGet, apiGetOptions, apiGetPage, apiPost, apiPostZip } from "../../shared/api";
+import { deniedHint, usePermissions } from "../identity/permissions";
 import { ManagementDrawer } from "../../shared/ui/ManagementDrawer";
 import { OffsetPagination } from "../../shared/ui/OffsetPagination";
 
@@ -69,6 +70,7 @@ const adaptorRevisions = {
 };
 
 function CompileForm({ entry, preferredTargetId, onSaved }: { entry: InputVersion; preferredTargetId?: string; onSaved: () => void }) {
+  const canManageConfig = usePermissions().can("action.config.manage");
   const agentDataset = ["DeepSWE", "AutomationBench"].includes(entry.benchmark);
   const [models, setModels] = useState<Model[]>([]);
   const [targets, setTargets] = useState<Target[]>([]);
@@ -291,7 +293,7 @@ function CompileForm({ entry, preferredTargetId, onSaved }: { entry: InputVersio
     </div>
     <footer><small role="status">{result
       ? result.input_ready ? "输入快照已保存。请在控制台选择对应的模型服务和数据集。" : "输入快照已保存。请补全上方缺失项后再次保存，才能在控制台选择。"
-      : pathIssue || "输入齐备的快照可在控制台选择。"}</small><button className="primary" disabled={busy || mappingLoading || !!pathIssue} onClick={() => void compile()}>{busy ? "校验中…" : "校验并保存输入快照"}</button></footer>
+      : pathIssue || "输入齐备的快照可在控制台选择。"}</small><button className="primary" disabled={busy || mappingLoading || !!pathIssue || !canManageConfig} title={canManageConfig ? undefined : deniedHint("action.config.manage")} onClick={() => void compile()}>{busy ? "校验中…" : "校验并保存输入快照"}</button></footer>
   </div>;
 }
 
@@ -357,6 +359,7 @@ const selectedDatasets = ":selected";
 
 export function StandardInputs({ target, datasets = [] }: { target?: PlanningTarget; datasets?: string[] }) {
   const tags = useRepositoryTags();
+  const canManageConfig = usePermissions().can("action.config.manage");
   const [rows, setRows] = useState<InputVersion[]>([]);
   const [revision, setRevision] = useState(0);
   const [versionFilter, setVersionFilter] = useState("latest");
@@ -480,7 +483,7 @@ export function StandardInputs({ target, datasets = [] }: { target?: PlanningTar
           </tbody>
         </table>
       </div>
-      <footer><button type="button" disabled={busy} className="primary" onClick={() => void perform(async () => {
+      <footer><button type="button" disabled={busy || !canManageConfig} title={canManageConfig ? undefined : deniedHint("action.config.manage")} className="primary" onClick={() => void perform(async () => {
         await apiPost("/standard-inputs/import", { bundle: preview.bundle, expected_sha256: preview.sha256 });
         setPreview(null);
         setRevision(v => v + 1);

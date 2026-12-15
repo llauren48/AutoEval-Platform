@@ -391,6 +391,121 @@
         }
       }
     },
+    "/api/autoeval/v1/admin/permissions/catalog": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Permission Catalog",
+        "operationId": "permission_catalog_api_autoeval_v1_admin_permissions_catalog_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope_PermissionCatalogView_"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/autoeval/v1/admin/users/{user_id}/permissions": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Get User Permissions",
+        "operationId": "get_user_permissions_api_autoeval_v1_admin_users__user_id__permissions_get",
+        "parameters": [
+          {
+            "name": "user_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "User Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope_UserPermissionsView_"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Update User Permissions",
+        "operationId": "update_user_permissions_api_autoeval_v1_admin_users__user_id__permissions_patch",
+        "parameters": [
+          {
+            "name": "user_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "User Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PermissionPatch"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope_UserPermissionsView_"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/autoeval/v1/admin/config": {
       "get": {
         "tags": [
@@ -8647,6 +8762,13 @@
               "regular"
             ],
             "title": "Role"
+          },
+          "permissions": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Permissions"
           }
         },
         "type": "object",
@@ -8657,7 +8779,8 @@
           "display_name",
           "email",
           "avatar_url",
-          "role"
+          "role",
+          "permissions"
         ],
         "title": "CurrentUserView"
       },
@@ -9292,6 +9415,23 @@
         ],
         "title": "Envelope[JobStatus]"
       },
+      "Envelope_PermissionCatalogView_": {
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/PermissionCatalogView"
+          },
+          "request_id": {
+            "type": "string",
+            "title": "Request Id"
+          }
+        },
+        "type": "object",
+        "required": [
+          "data",
+          "request_id"
+        ],
+        "title": "Envelope[PermissionCatalogView]"
+      },
       "Envelope_PlannedRunDetail_": {
         "properties": {
           "data": {
@@ -9520,6 +9660,23 @@
           "request_id"
         ],
         "title": "Envelope[Union[OutputPreview, ExecutorFileStatus]]"
+      },
+      "Envelope_UserPermissionsView_": {
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/UserPermissionsView"
+          },
+          "request_id": {
+            "type": "string",
+            "title": "Request Id"
+          }
+        },
+        "type": "object",
+        "required": [
+          "data",
+          "request_id"
+        ],
+        "title": "Envelope[UserPermissionsView]"
       },
       "Envelope_dict_": {
         "properties": {
@@ -11279,6 +11436,77 @@
           "performance"
         ],
         "title": "PerformanceTask"
+      },
+      "PermissionCatalogView": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/PermissionSpecView"
+            },
+            "type": "array",
+            "title": "Items"
+          }
+        },
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "title": "PermissionCatalogView"
+      },
+      "PermissionPatch": {
+        "properties": {
+          "grants": {
+            "additionalProperties": {
+              "type": "boolean"
+            },
+            "type": "object",
+            "title": "Grants"
+          }
+        },
+        "type": "object",
+        "required": [
+          "grants"
+        ],
+        "title": "PermissionPatch",
+        "description": "部分更新：只传变更的权限键，未传的沿用当前值。"
+      },
+      "PermissionSpecView": {
+        "properties": {
+          "key": {
+            "type": "string",
+            "title": "Key"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label"
+          },
+          "group": {
+            "type": "string",
+            "title": "Group"
+          },
+          "api_label": {
+            "type": "string",
+            "title": "Api Label"
+          },
+          "default_granted": {
+            "type": "boolean",
+            "title": "Default Granted"
+          },
+          "description": {
+            "type": "string",
+            "title": "Description"
+          }
+        },
+        "type": "object",
+        "required": [
+          "key",
+          "label",
+          "group",
+          "api_label",
+          "default_granted",
+          "description"
+        ],
+        "title": "PermissionSpecView"
       },
       "PlanInput": {
         "properties": {
@@ -13442,6 +13670,95 @@
         },
         "type": "object",
         "title": "UserPatch"
+      },
+      "UserPermissionItemView": {
+        "properties": {
+          "key": {
+            "type": "string",
+            "title": "Key"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label"
+          },
+          "group": {
+            "type": "string",
+            "title": "Group"
+          },
+          "api_label": {
+            "type": "string",
+            "title": "Api Label"
+          },
+          "default_granted": {
+            "type": "boolean",
+            "title": "Default Granted"
+          },
+          "description": {
+            "type": "string",
+            "title": "Description"
+          },
+          "granted": {
+            "type": "boolean",
+            "title": "Granted"
+          }
+        },
+        "type": "object",
+        "required": [
+          "key",
+          "label",
+          "group",
+          "api_label",
+          "default_granted",
+          "description",
+          "granted"
+        ],
+        "title": "UserPermissionItemView"
+      },
+      "UserPermissionsView": {
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "title": "User Id"
+          },
+          "login": {
+            "type": "string",
+            "title": "Login"
+          },
+          "display_name": {
+            "type": "string",
+            "title": "Display Name"
+          },
+          "role": {
+            "type": "string",
+            "enum": [
+              "superadmin",
+              "admin",
+              "regular"
+            ],
+            "title": "Role"
+          },
+          "editable": {
+            "type": "boolean",
+            "title": "Editable"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/UserPermissionItemView"
+            },
+            "type": "array",
+            "title": "Items"
+          }
+        },
+        "type": "object",
+        "required": [
+          "user_id",
+          "login",
+          "display_name",
+          "role",
+          "editable",
+          "items"
+        ],
+        "title": "UserPermissionsView"
       },
       "ValidationError": {
         "properties": {

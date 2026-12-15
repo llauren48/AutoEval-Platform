@@ -24,7 +24,7 @@ class CreatePasswordUser(PasswordLogin):
     password: SecretStr = Field(min_length=12, max_length=128)
 
 
-class CurrentUserView(BaseModel):
+class UserView(BaseModel):
     id: str
     provider: str
     login: str
@@ -34,9 +34,41 @@ class CurrentUserView(BaseModel):
     role: Literal["superadmin", "admin", "regular"]
 
 
-class AdminUserView(CurrentUserView):
+class CurrentUserView(UserView):
+    # 普通用户的功能权限键；管理员为全部键（便于前端统一判断）
+    permissions: list[str]
+
+
+class AdminUserView(UserView):
     suspended_at: str | None
     created_at: str | None
+
+
+class PermissionSpecView(BaseModel):
+    key: str
+    label: str
+    group: str
+    api_label: str
+    default_granted: bool
+    description: str
+
+
+class PermissionCatalogView(BaseModel):
+    items: list[PermissionSpecView]
+
+
+class UserPermissionItemView(PermissionSpecView):
+    granted: bool
+
+
+class UserPermissionsView(BaseModel):
+    user_id: str
+    login: str
+    display_name: str
+    role: Literal["superadmin", "admin", "regular"]
+    # 管理员与超级管理员不受功能权限限制，前端据此隐藏勾选框
+    editable: bool
+    items: list[UserPermissionItemView]
 
 
 class AdminConfigView(BaseModel):

@@ -38,6 +38,35 @@ class PlatformUser(Record, Base):
     )
 
 
+class UserPermission(Record, Base):
+    """普通用户的功能权限覆盖项。
+
+    只为与权限目录默认值不同的项保留行：缺少行时按目录默认值计算，
+    因此新增权限项无需为存量用户批量补数据。管理员角色不受此表约束。
+    """
+
+    __tablename__ = "user_permission"
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("platform_user.id", ondelete="CASCADE")
+    )
+    permission_key: Mapped[str] = mapped_column(String(64))
+    granted: Mapped[bool] = mapped_column(server_default="true")
+    updated_by: Mapped[str | None] = mapped_column(String(256))
+    __table_args__ = (
+        UniqueConstraint("user_id", "permission_key", name="uq_user_permission_user_key"),
+    )
+
+
+async def permission_overrides(session, user_id: uuid.UUID) -> dict[str, bool]:
+    """读取某用户的权限覆盖项；缺行时由权限目录默认值补齐。"""
+    rows = await session.execute(
+        select(UserPermission.permission_key, UserPermission.granted).where(
+            UserPermission.user_id == user_id
+        )
+    )
+    return dict(rows.all())
+
+
 class PasswordCredential(Base):
     __tablename__ = "password_credential"
     user_id: Mapped[uuid.UUID] = mapped_column(

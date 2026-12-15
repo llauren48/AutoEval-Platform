@@ -14,7 +14,8 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import SQLAlchemyError
 
 from autoeval.identity.guards import Principal
-from autoeval.identity.models import PlatformUser
+from autoeval.identity.models import PlatformUser, permission_overrides
+from autoeval.identity.permissions import effective_permissions
 
 logger = logging.getLogger("autoeval.identity")
 
@@ -105,6 +106,8 @@ async def resolve_aiclusterhub_principal(request: Request) -> Principal | None:
                 )
                 if user is None:
                     raise _invalid_identity()
+            # 功能权限与原生登录共用同一份覆盖项；角色固定为普通用户。
+            overrides = await permission_overrides(session, user.id)
             await session.commit()
     except SQLAlchemyError:
         logger.exception("aiclusterhub identity resolve failed provider=%s", PROVIDER)
@@ -121,4 +124,5 @@ async def resolve_aiclusterhub_principal(request: Request) -> Principal | None:
         email=user.email,
         avatar_url=user.avatar_url,
         role="regular",
+        permissions=effective_permissions("regular", overrides),
     )
